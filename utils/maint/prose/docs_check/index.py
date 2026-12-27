@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+# window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+# SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
+#
+# A literal index over the ban table. With it, a file does not meet each pattern.
+#
+
+import re
+
+from .bans import BANNED
+
+
+
+# A quoted passage in a page: an opening double quote, a run of text, a closing one. The words of
+# somebody else, and never the prose of this project to repair. The ledger quotes Jaynes twice, and an
+# engine README once, and the join of wrapped lines put his words in front of the scanner. Bounded to
+# markdown, because the own triple-quote marker of a docstring would otherwise open a span that
+# swallowed the rest of the file.
+PASSAGE = re.compile(r"[\"“][^\"“”]{16,600}[\"”]")
+
+
+# THE LITERAL INDEX. Each BANNED pattern over each run is 394 patterns against about 14,000
+# runs over this tree: 5.5 million regex scans and 96 percent of a 29 second hook. Nearly all of them
+# go over text that cannot hold a match. Thus the call parses each pattern once for literal text that
+# each match of it must contain. Only the patterns whose literal a run holds scan that run.
+# `\bdelve` needs "delve"; `\bis (what|why|the)\b` needs "is ".
+#
+# It is a necessary condition and never a sufficient one: it cannot add a hit or lose one, and the
+# regex still decides each finding. A pattern with no literal from the parser goes into the
+# always-run list, and scans each run.
+#
+# The patterns match with IGNORECASE, and thus the run folds as re folds it. ASCII goes to lower
+# case. A non-ASCII character goes to the ASCII character that re lets it match: the long s matches
+# `s`, the Kelvin sign `k`, dotted capital I `i`. The call str.lower() is
+# not that fold. It turns the dotted capital I into two characters, and leaves the long s alone. A
+# prefilter built on it would drop a match of re.
+#
+# test_docs_check_index.py holds the index to the brute force scan, hit for hit and in order.
+_PARSER = re._parser if hasattr(re, "_parser") else __import__("sre_parse")
+_CONST = re._constants if hasattr(re, "_constants") else __import__("sre_constants")
+_ATOMIC = getattr(_CONST, "ATOMIC_GROUP", None)
+_REPEATS = tuple(
+    getattr(_CONST, name)
+    for name in ("MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT")
+    if hasattr(_CONST, name)
+)
+
+
+def _required(parsed):
+    """Literal strings, one of which appears in every match of a parsed pattern, or None."""
+    best = None
+
+    def offer(found):
+        nonlocal best
+        if found and all(found) and (best is None or min(map(len, found)) > min(map(len, best))):
+            best = found
+
+    run = ""
+    for op, av in parsed:
+        if op is _CONST.LITERAL and av < 128:
+            run += chr(av).lower()
+            continue
+        # A zero-width anchor between two literals leaves them adjacent in the text.
+        if op is _CONST.AT:
+            continue
+        offer({run})
+        run = ""
+        if op is _CONST.SUBPATTERN:
+            offer(_required(av[-1]))
+        elif op is _ATOMIC:
+            offer(_required(av))
+        elif op is _CONST.BRANCH:
+            each = [_required(alternative) for alternative in av[1]]
+            if all(each):
+                offer(set().union(*each))
+        elif op in _REPEATS and av[0] >= 1:
+            offer(_required(av[2]))
+    offer({run})
+    return best
+
+
+def literal_index(patterns):
+    """(literal, patterns that need it) pairs, and the patterns with no literal."""
+    needing = {}
+    always = []
+    for pattern in patterns:
+        found = _required(_PARSER.parse(pattern))
+        if not found:
+            always.append(pattern)
+            continue
+        for literal in found:
+            needing.setdefault(literal, set()).add(pattern)
+    return sorted(needing.items()), frozenset(always)
+
+
+_INDEX = literal_index(BANNED)
+_COMPILED = {pattern: re.compile(pattern, re.IGNORECASE) for pattern in BANNED}
+_FOLDS = {}
+
+
+def _fold(character):
+    """The character that a literal in the index meets, as IGNORECASE compares."""
+    if character not in _FOLDS:
+        # A character with no ASCII letter to match keeps its own lower case, where that is one
+        # character. A lower case of two characters would move every offset after it.
+        lower = character.lower()
+        folded = lower if len(lower) == 1 else character
+        for letter in "abcdefghijklmnopqrstuvwxyz":
+            if re.fullmatch(letter, character, re.IGNORECASE):
+                folded = letter
+                break
+        _FOLDS[character] = folded
+    return _FOLDS[character]
+
+
+def folded(text):
+    """text as the index reads it."""
+    if text.isascii():
+        return text.lower()
+    return "".join(c.lower() if c.isascii() else _fold(c) for c in text)
+
+
+def present(text, needing=None):
+    """The index entries whose literal text holds.
+
+    The call banned_hits asks this once of the whole file, and then once of each run, against only
+    what the file had. The majority of files hold a few dozen of the 596 literals. Thus a run meets
+    those, and not all of them.
+    """
+    text = folded(text)
+    return [(literal, patterns) for literal, patterns in (_INDEX[0] if needing is None else needing)
+            if literal in text]
+
+
+def candidates(text, needing=None):
+    """The BANNED patterns that can match somewhere in text, in BANNED order."""
+    live = set(_INDEX[1])
+    for _, patterns in present(text, needing):
+        live |= patterns
+    return [pattern for pattern in BANNED if pattern in live]

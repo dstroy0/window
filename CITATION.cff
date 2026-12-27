@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "window"
+type: software
+authors:
+  - given-names: Douglas
+    family-names: Quigg
+    email: dquigg123@gmail.com
+    alias: dstroy0
+repository-code: "https://github.com/dstroy0/window"
+license-url: "https://github.com/dstroy0/window/blob/main/docs/licensing.md"

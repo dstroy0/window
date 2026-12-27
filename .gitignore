@@ -1,0 +1,14 @@
+# Build trees and fetched data. None of it is carried in git.
+build/
+build-*/
+
+# Python caches. The tools here are run directly and cache next to themselves.
+__pycache__/
+*.pyc
+*.pyo
+
+# Editor and OS leavings.
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

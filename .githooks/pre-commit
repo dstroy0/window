@@ -1,0 +1,154 @@
+#!/bin/sh
+# window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+# SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
+#
+# Runs the docs check before a commit is written.
+#
+# This hook sits in the repository instead of .git/hooks. It is version controlled and everyone gets
+# the same one. Turn it on once per clone:
+#
+#     git config core.hooksPath .githooks
+#
+# Breaking findings stop the commit: an empty table, an em dash, a link to a file that is not there,
+# and markdown left in a .tex. Those render as a broken page and a reader sees them.
+#
+# Prose findings are a ratchet. utils/maint/prose/prose_ratchet.tsv holds the max prose findings each file
+# may carry. A commit that raises a staged file above its number is stopped. A commit that lowers one
+# writes the lower number into the ratchet and stages it with the commit. The backlog only shrinks.
+# Only staged files are checked against it: the rest of the working tree is somebody else's work in
+# progress.
+#
+# The markdown case is read off the rendered page and not off the source. A --- typesets as an em
+# dash. A check looking for the character alone misses the one definition a converter produces, and
+# asterisks and escaped underscores reach the page as themselves. None of them is a LaTeX error:
+# the research paper builds clean and carries them to the archive.
+#
+# To see everything and fail on all of it:  python utils/maint/prose/docs_check --strict
+# To rewrite the ratchet after a file moves: python utils/maint/prose/docs_check --ratchet-write=utils/maint/prose/prose_ratchet.tsv
+# To commit past it once:                   git commit --no-verify
+#
+# WHAT TO ASK IT WHILE REPAIRING. The checker answers more than pass or fail, and these are the
+# readings a repair wants. No hook calls these. The first seven write nothing on disk; --sample
+# writes build/gate/sample.txt and --harmonics rewrites the voice band tables beside voice.tsv.
+#
+#   python utils/maint/prose/docs_check --pick=after <word>        what this writing puts after a word
+#   python utils/maint/prose/docs_check --pick=between <one> <two> what it puts between two
+#   python utils/maint/prose/docs_check --pick=rank <word> ...     each word's count, 0 where unused
+#   python utils/maint/prose/docs_check --offlist                  words voice.tsv does not approve
+#   python utils/maint/prose/docs_check --show=<regex>             the lines those findings sit on
+#   python utils/maint/prose/docs_check --slack                    ratchet ceilings nothing reaches
+#   python utils/maint/prose/docs_check --holes=<diff>             sentences a repair may have broken
+#   python utils/maint/prose/docs_check --rate [<root> ...]        banned shapes as a rate per 100k words
+#   python utils/maint/prose/docs_check --plain <path> ...         the prose with the mathematics taken out
+#   python utils/maint/prose/docs_check --sample --words N <root>  one continuous sample, with a manifest
+#   python utils/maint/prose/docs_check --harmonics                the voice as a rhythm spectrum
+#
+# WHY THIS RESOLVES ITS OWN PATHS
+#
+# Every path here is built from the tree git names as the toplevel, not from where this script sits.
+# Testing for a docs directory in the working directory and exiting 0 where there is none, or naming
+# the checker by a literal path, are the two faults this avoids, and both pass silently: a hook that
+# cannot find the tool and a hook that cannot find the files both let the commit through while
+# looking like they ran.
+
+set -u
+
+# The tree being committed, and not the tree this script happens to sit in. core.hooksPath is an
+# absolute path into the main checkout. "$0" is always main's copy of this file, however many
+# linked worktrees exist. Resolving from "$0" gates a linked worktree's commit on main's WORKING
+# TREE, which holds whatever is half written there at that moment, instead of on what is being
+# committed. --show-toplevel is correct for the main worktree and for a linked one alike.
+REPO=$(git rev-parse --show-toplevel 2>/dev/null)
+
+if [ -z "$REPO" ]; then
+    echo "  commit stopped: git could not name a working tree to check."
+    exit 1
+fi
+
+# The interpreter that runs the checks. Python for Windows gives python. Debian and Ubuntu give python3, and they
+# give python only with the python-is-python3 package. When the machine has neither, the commit stops. A check that
+# cannot start does not pass.
+PYTHON=python
+if ! command -v python > /dev/null 2>&1; then
+    PYTHON=python3
+fi
+if ! command -v "$PYTHON" > /dev/null 2>&1; then
+    echo "  commit stopped: the machine has no python or python3 to run the checks."
+    exit 1
+fi
+
+# The tools directory is named once, in repotools.toml, and asked for by type and not by
+# directory. Hardcoding utils/maint/ here makes a tools move a hook edit instead of a config line, and a
+# hook that is edited by hand during a move is a hook that gets it wrong. A missing key stops the
+# commit instead of falling back to a guess. A guessed path can name a directory that no longer
+# holds the tools, and every check below would then be skipped.
+TOOLS=$(sed -n 's/^[[:space:]]*tools[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' \
+    "$REPO/repotools.toml" 2>/dev/null | head -1)
+
+if [ -z "$TOOLS" ]; then
+    echo "  commit stopped: no [layout] tools key in $REPO/repotools.toml"
+    echo "  the hook will not guess where the tools live."
+    exit 1
+fi
+
+CHECK="$REPO/$TOOLS/prose/docs_check"
+
+if [ ! -f "$CHECK/__main__.py" ]; then
+    echo "  commit stopped: no docs check at $CHECK"
+    echo "  the hook has the wrong path, or the checkout is incomplete."
+    exit 1
+fi
+
+# No root argument. The root of the checker is the whole repository, and the hook gives it no other.
+# A root given here can leave a part of the tree out, and the check then passes with no error.
+# The checker holds only the staged files to their ceilings.
+RATCHET="$REPO/$TOOLS/prose/prose_ratchet.tsv"
+"$PYTHON" "$CHECK" --staged --ratchet="$RATCHET"
+status=$?
+
+# A lowered ceiling is written by the checker and goes into this commit with the files that lowered
+# it. Left unstaged, the next commit would carry it without the change that earned it.
+if ! git -C "$REPO" diff --quiet -- "$RATCHET"; then
+    git -C "$REPO" add -- "$RATCHET"
+fi
+
+# Every technical document is checked against ASD-STE100 through the test harness, whose folder is the first of the
+# [layout] tests key. A document may carry no more findings than $TOOLS/prose/ste_ratchet.tsv allows it, and a new
+# document none; the same command holds the checker's copies in MMgr and embedded_types to this one.
+#
+# To see the findings:                 python utils/test/harness.py docs ste --show [DOC ...]
+# To lower the ratchet after a repair: python utils/test/harness.py docs ste --lower
+TESTS=$(sed -n 's/^[[:space:]]*tests[[:space:]]*=[[:space:]]*\[[[:space:]]*"\([^"]*\)".*/\1/p' \
+    "$REPO/repotools.toml" 2>/dev/null | head -1)
+if [ -z "$TESTS" ] || [ ! -f "$REPO/$TESTS/harness.py" ]; then
+    echo "  commit stopped: no test harness under the [layout] tests key of $REPO/repotools.toml"
+    exit 1
+fi
+"$PYTHON" "$REPO/$TESTS/harness.py" docs ste
+ste=$?
+if ! git -C "$REPO" diff --quiet -- "$REPO/$TOOLS/prose/ste_ratchet.tsv"; then
+    git -C "$REPO" add -- "$REPO/$TOOLS/prose/ste_ratchet.tsv"
+fi
+
+
+
+if [ "$status" -eq 0 ] && [ "$ste" -eq 0 ]; then
+    exit 0
+fi
+
+echo ""
+if [ "$status" -eq 0 ] && [ "$ste" -ne 0 ]; then
+    echo "  commit stopped: a document carries more ASD-STE100 findings than its ratchet allows, or a"
+    echo "  copy of the checker differs; see the lines above."
+elif [ "$status" -eq 2 ]; then
+    # The checker returns this when it read no files at all. That is never a pass.
+    echo "  commit stopped: the docs check read nothing. Nothing was checked."
+elif [ "$status" -eq 3 ]; then
+    echo "  commit stopped: a staged file carries more prose findings than its ratchet allows."
+elif [ "$status" -eq 4 ]; then
+    echo "  commit stopped: the prose ratchet at $RATCHET is missing."
+else
+    echo "  commit stopped: breaking finding(s) above."
+fi
+echo "  fix them, or commit with --no-verify if you know why"
+exit 1

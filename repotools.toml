@@ -1,0 +1,42 @@
+# window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+# SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
+#
+# What window calls itself, where its trees are, and which gates its commits pass.
+
+[project]
+name = "window"
+version = "0.1.0"
+spdx = "AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational"
+copyright = "Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>"
+prefix = "WINDOW"
+
+[layout]
+# This repository retains its tools under utils/maint/ and not tools/, the only line that
+# differs from the template. Every tool asks for the type and never for the directory.
+source = ["includes"]
+docs = ["docs"]
+tests = ["utils/test"]
+tools = "utils/maint"
+scratch = "build"
+
+[code]
+# This list selects a parser and never a scope.
+extensions = [".c", ".h", ".cu", ".py"]
+skip_files = []
+
+[prose]
+# The root is the whole tree. Every page, research paper and code comment of the project is in scope.
+# The walk of docs_check keeps out build output, fetched files and each submodule, which has its own check.
+roots = ["."]
+# Empty, and it stays empty: nothing outside this tree is read.
+extra_roots = []
+
+[hooks]
+# docs_check is the prose gate. A gate named here that cannot be found stops the commit; absent is
+# never a pass.
+gates = ["docs_check"]
+
+[hooks.docs_check]
+# Named, so the gate errors where the checker is not at this path.
+tool = "utils/maint/prose/docs_check"
+roots = ["."]
