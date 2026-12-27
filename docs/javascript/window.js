@@ -1,0 +1,371 @@
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
+//
+// The name on the landing page pours together out of liquid. One filter does it: moving noise
+// pushes the name apart, a soft spread copy of it is cut at a hard edge and the pieces read as
+// drops that run together, and the cut copy gives way to the name itself. Every term falls to zero
+// over the run and the filter comes off at the end, which leaves the name exactly as the page draws
+// it.
+//
+// The line beside the name waits as a pile of its own characters. While the name is still settling, a
+// beam leaves the name and runs through the line, and each character leaves the pile for its place as
+// the beam reaches that place. At the end the line is set back to plain text.
+//
+// The two runs overlap: the beam starts before the pour ends, by an amount drawn at random on each
+// load between WINDOW_OVERLAP_MIN_MS and WINDOW_OVERLAP_MAX_MS.
+//
+// Where the reader asks for reduced motion, or this file does not run, both are drawn plain.
+
+const WINDOW_FLUID_MS = 2600;
+const WINDOW_OVERLAP_MIN_MS = 450;
+const WINDOW_OVERLAP_MAX_MS = 950;
+const WINDOW_BEAM_MS = 650;
+const WINDOW_PART_MS = 520;
+const WINDOW_SVG = "http://www.w3.org/2000/svg";
+
+function oriorFluidFilter() {
+  const found = document.getElementById("window-fluid");
+  if (found) {
+    return found.oriorParts;
+  }
+  const make = (name, attrs, parent) => {
+    const node = document.createElementNS(WINDOW_SVG, name);
+    for (const [key, value] of Object.entries(attrs)) {
+      node.setAttribute(key, value);
+    }
+    parent.appendChild(node);
+    return node;
+  };
+  const svg = make("svg", { width: "0", height: "0", "aria-hidden": "true", focusable: "false" }, document.body);
+  svg.style.position = "absolute";
+  const filter = make(
+    "filter",
+    {
+      id: "window-fluid",
+      x: "-30%",
+      y: "-80%",
+      width: "160%",
+      height: "260%",
+      "color-interpolation-filters": "sRGB",
+    },
+    svg,
+  );
+  const parts = {
+    noise: make(
+      "feTurbulence",
+      { type: "fractalNoise", baseFrequency: "0.02 0.05", numOctaves: "2", result: "noise" },
+      filter,
+    ),
+    warp: make(
+      "feDisplacementMap",
+      {
+        in: "SourceGraphic",
+        in2: "noise",
+        scale: "0",
+        xChannelSelector: "R",
+        yChannelSelector: "G",
+        result: "warp",
+      },
+      filter,
+    ),
+    blur: make("feGaussianBlur", { in: "warp", stdDeviation: "0", result: "blur" }, filter),
+    cut: make(
+      "feColorMatrix",
+      {
+        in: "blur",
+        type: "matrix",
+        values: "1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -8",
+        result: "drops",
+      },
+      filter,
+    ),
+    mix: make(
+      "feComposite",
+      { in: "drops", in2: "SourceGraphic", operator: "arithmetic", k1: "0", k2: "1", k3: "0", k4: "0" },
+      filter,
+    ),
+  };
+  filter.oriorParts = parts;
+  return parts;
+}
+
+function oriorPour(name, done) {
+  const parts = oriorFluidFilter();
+  parts.noise.setAttribute("seed", String(Math.floor(Math.random() * 1000)));
+  name.style.filter = "url(#window-fluid)";
+  name.style.opacity = "0";
+  const overlap = WINDOW_OVERLAP_MIN_MS + Math.random() * (WINDOW_OVERLAP_MAX_MS - WINDOW_OVERLAP_MIN_MS);
+  const handoff = WINDOW_FLUID_MS - overlap;
+  let passed = false;
+  let start = null;
+  const frame = (now) => {
+    if (start === null) {
+      start = now;
+    }
+    if (!passed && now - start >= handoff) {
+      passed = true;
+      done();
+    }
+    const t = Math.min((now - start) / WINDOW_FLUID_MS, 1);
+    const left = Math.pow(1 - t, 2);
+    const drops = t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3;
+    parts.noise.setAttribute(
+      "baseFrequency",
+      `${(0.006 + 0.02 * left).toFixed(4)} ${(0.015 + 0.05 * left).toFixed(4)}`,
+    );
+    parts.warp.setAttribute("scale", (110 * left).toFixed(2));
+    parts.blur.setAttribute("stdDeviation", (9 * left).toFixed(2));
+    parts.mix.setAttribute("k2", drops.toFixed(3));
+    parts.mix.setAttribute("k3", (1 - drops).toFixed(3));
+    name.style.opacity = Math.min(t / 0.15, 1).toFixed(3);
+    if (t < 1) {
+      requestAnimationFrame(frame);
+    } else {
+      name.style.filter = "";
+      name.style.opacity = "";
+    }
+  };
+  requestAnimationFrame(frame);
+}
+
+// Split the line into one box per character and pile the characters in rows that narrow toward the top,
+// each turned at random. The characters of a word sit together in one unbreaking run, so the line
+// wraps where the plain text wraps, between words. The place of a character in the line is where its
+// box sits, and the pile is an offset from it: taking the offset away puts the character home.
+function oriorPile(line) {
+  const text = line.textContent;
+  line.setAttribute("aria-label", text);
+  line.textContent = "";
+  const characters = [];
+  let word = null;
+  for (const ch of text) {
+    if (ch === " ") {
+      line.appendChild(document.createTextNode(" "));
+      word = null;
+      continue;
+    }
+    if (!word) {
+      word = document.createElement("span");
+      word.className = "window-word";
+      word.setAttribute("aria-hidden", "true");
+      line.appendChild(word);
+    }
+    const box = document.createElement("span");
+    box.className = "window-part";
+    box.textContent = ch;
+    word.appendChild(box);
+    characters.push(box);
+  }
+  const em = parseFloat(getComputedStyle(line).fontSize);
+  const lineBox = line.getBoundingClientRect();
+  const heapX = lineBox.left + lineBox.width * 0.5;
+  const order = characters
+    .map((box, i) => [Math.random(), i])
+    .sort((a, b) => a[0] - b[0])
+    .map(([, i]) => i);
+  let row = 0;
+  let width = Math.max(4, Math.ceil(characters.length * 0.4));
+  let seat = 0;
+  for (const i of order) {
+    if (seat === width) {
+      row += 1;
+      seat = 0;
+      width = Math.max(1, width - 3);
+    }
+    const box = characters[i];
+    const home = box.getBoundingClientRect();
+    box.oriorHomeX = home.left + home.width / 2;
+    const x = heapX + (seat - (width - 1) / 2) * em * 0.42 + (Math.random() - 0.5) * em * 0.2;
+    const y = lineBox.top + lineBox.height * 0.5 - row * em * 0.48;
+    const dx = x - (home.left + home.width / 2);
+    const dy = y - (home.top + home.height / 2);
+    const turn = (Math.random() - 0.5) * 140;
+    box.oriorHeap = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) rotate(${turn.toFixed(0)}deg)`;
+    box.style.transform = box.oriorHeap;
+    box.style.opacity = "0.55";
+    seat += 1;
+  }
+  return { line, text, characters };
+}
+
+// The beam starts at the right edge of the name, or at the start of the line where the line has
+// wrapped under the name, and runs at a constant speed to the end of the line. A character leaves the
+// pile at the moment the head of the beam crosses the middle of its place.
+function oriorAssemble(name, pile) {
+  const { line, text, characters } = pile;
+  const title = line.parentElement;
+  const titleBox = title.getBoundingClientRect();
+  const nameBox = name.getBoundingClientRect();
+  const lineBox = line.getBoundingClientRect();
+  const wrapped = lineBox.top >= nameBox.bottom - 2;
+  const from = wrapped ? lineBox.left : nameBox.right;
+  const to = lineBox.right + 24;
+  const beam = document.createElement("div");
+  beam.className = "window-beam";
+  beam.style.left = `${(from - titleBox.left).toFixed(1)}px`;
+  beam.style.top = `${(lineBox.top + lineBox.height * 0.55 - titleBox.top).toFixed(1)}px`;
+  beam.style.width = `${(to - from).toFixed(1)}px`;
+  title.appendChild(beam);
+  beam.animate(
+    [
+      { transform: "scaleX(0)", opacity: 1 },
+      { transform: "scaleX(1)", opacity: 1, offset: 0.75 },
+      { transform: "scaleX(1)", opacity: 0 },
+    ],
+    { duration: WINDOW_BEAM_MS / 0.75, easing: "linear", fill: "forwards" },
+  );
+  const ink = getComputedStyle(line).color;
+  let last = 0;
+  for (const box of characters) {
+    const across = (box.oriorHomeX - from) / (to - from);
+    const delay = Math.max(0, Math.min(1, across)) * WINDOW_BEAM_MS;
+    last = Math.max(last, delay);
+    box.animate(
+      [
+        { transform: box.oriorHeap, opacity: 0.55, color: ink, textShadow: "0 0 0 rgba(111, 220, 180, 0)" },
+        { color: "#6fdcb4", textShadow: "0 0 0.6em rgba(111, 220, 180, 0.8)", opacity: 1, offset: 0.2 },
+        {
+          transform: "translate(0, 0) rotate(0deg)",
+          opacity: 1,
+          color: ink,
+          textShadow: "0 0 0 rgba(111, 220, 180, 0)",
+        },
+      ],
+      { duration: WINDOW_PART_MS, delay, easing: "cubic-bezier(0.2, 1.3, 0.4, 1)", fill: "both" },
+    );
+  }
+  window.setTimeout(
+    () => {
+      line.textContent = text;
+      line.removeAttribute("aria-label");
+      beam.remove();
+    },
+    Math.max(last + WINDOW_PART_MS, WINDOW_BEAM_MS / 0.75) + 50,
+  );
+}
+
+// The lattice behind the hero: a square grid of points, each moved off its place by an amount that
+// is zero at the left and grows toward the right, so the band reads from a pattern to its shuffled
+// copy. A point in place is drawn in the signal colour, and a moved one passes through the link blue
+// to violet. The draw is seeded, so every load draws the same lattice, and it holds still.
+const WINDOW_LATTICE_STEP = 22;
+const WINDOW_LATTICE_SEED = 1729;
+
+// Signal green, link blue and violet, in the order a point meets them as it moves off its place.
+const WINDOW_LATTICE_STOPS = [
+  [111, 220, 180],
+  [138, 184, 255],
+  [180, 156, 255],
+];
+
+function oriorShade(loose) {
+  const along = loose * (WINDOW_LATTICE_STOPS.length - 1);
+  const low = Math.min(Math.floor(along), WINDOW_LATTICE_STOPS.length - 2);
+  const part = along - low;
+  return WINDOW_LATTICE_STOPS[low].map((from, at) =>
+    Math.round(from + (WINDOW_LATTICE_STOPS[low + 1][at] - from) * part),
+  );
+}
+
+function oriorRandom(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let mixed = state;
+    mixed = Math.imul(mixed ^ (mixed >>> 15), mixed | 1);
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function oriorLattice(hero) {
+  let canvas = hero.querySelector(":scope > .window-lattice");
+  if (!canvas) {
+    canvas = document.createElement("canvas");
+    canvas.className = "window-lattice";
+    canvas.setAttribute("aria-hidden", "true");
+    hero.prepend(canvas);
+  }
+  const box = hero.getBoundingClientRect();
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = Math.round(box.width * scale);
+  canvas.height = Math.round(box.height * scale);
+  const pen = canvas.getContext("2d");
+  pen.setTransform(scale, 0, 0, scale, 0, 0);
+  pen.clearRect(0, 0, box.width, box.height);
+  const draw = oriorRandom(WINDOW_LATTICE_SEED);
+  const step = WINDOW_LATTICE_STEP;
+  for (let y = step / 2; y < box.height; y += step) {
+    for (let x = step / 2; x < box.width; x += step) {
+      const across = x / box.width;
+      const loose = Math.max(0, Math.min(1, (across - 0.3) / 0.7));
+      const shift = loose * loose * step * 2.4;
+      const turn = draw() * Math.PI * 2;
+      const reach = draw();
+      const px = x + Math.cos(turn) * shift * reach;
+      const py = y + Math.sin(turn) * shift * reach;
+      const retained = 1 - loose;
+      const [red, green, blue] = oriorShade(loose);
+      const alpha = 0.36 + 0.16 * retained;
+      pen.fillStyle = `rgba(${red}, ${green}, ${blue}, ${alpha.toFixed(3)})`;
+      pen.beginPath();
+      pen.arc(px, py, 1.3 + 0.4 * retained, 0, Math.PI * 2);
+      pen.fill();
+    }
+  }
+}
+
+// The pile is measured from where each character sits, so it waits for the face the line is set in,
+// for at max WINDOW_FONT_WAIT_MS. A face that comes later than that moves the characters, and the line
+// is set right again when it is set back to plain text.
+const WINDOW_FONT_WAIT_MS = 700;
+
+function oriorFontsReady(node) {
+  const style = getComputedStyle(node);
+  const wanted = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  const loaded = document.fonts ? document.fonts.load(wanted).catch(() => null) : Promise.resolve();
+  const waited = new Promise((resolve) => window.setTimeout(resolve, WINDOW_FONT_WAIT_MS));
+  return Promise.race([loaded, waited]);
+}
+
+let oriorLatticeWait = 0;
+window.addEventListener("resize", () => {
+  window.clearTimeout(oriorLatticeWait);
+  oriorLatticeWait = window.setTimeout(() => {
+    const hero = document.querySelector(".window-hero");
+    if (hero) {
+      oriorLattice(hero);
+    }
+  }, 150);
+});
+
+document$.subscribe(() => {
+  const hero = document.querySelector(".window-hero");
+  if (hero) {
+    oriorLattice(hero);
+  }
+  const name = document.querySelector(".window-title h1");
+  if (!name) {
+    return;
+  }
+  const line = document.querySelector(".window-title .window-lede");
+  const release = () => {
+    name.style.animation = "none";
+    if (line) {
+      line.style.animation = "none";
+    }
+  };
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    release();
+    return;
+  }
+  oriorFontsReady(line || name).then(() => {
+    const pile = line ? oriorPile(line) : null;
+    oriorPour(name, () => {
+      if (pile) {
+        oriorAssemble(name, pile);
+      }
+    });
+    release();
+  });
+});

@@ -1,0 +1,102 @@
+# window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+# SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
+#
+# Site configuration. The markdown under docs/ is the source, and nothing here rewrites it. A file
+# thus reads the same on GitHub as it does on the site.
+#
+#   pip install mkdocs-material
+#   mkdocs serve     # http://127.0.0.1:8000, rebuilds as you edit
+#   mkdocs build     # writes site/
+#
+# Deployment is the GitHub Action in .github/workflows/docs.yml. Nothing needs running by hand.
+
+site_name: window
+site_url: https://dstroy0.github.io/window/
+repo_url: https://github.com/dstroy0/window
+repo_name: dstroy0/window
+edit_uri: edit/main/docs/
+copyright: Copyright &copy; 2026 Douglas Quigg (dstroy0). AGPL-3.0-or-later with the game exception, commercial, or educator license.
+
+theme:
+  name: material
+  icon:
+    logo: material/sigma
+    repo: fontawesome/brands/github
+  favicon: assets/favicon.svg
+  font:
+    text: Source Serif 4
+    code: IBM Plex Mono
+  features:
+    - navigation.instant
+    - navigation.instant.progress
+    - navigation.tracking
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - search.share
+    - content.code.copy
+    - content.code.annotate
+    - content.action.view
+    - toc.follow
+  palette:
+    # Dark is the scheme a first visit opens in, whatever the system prefers, and light is the toggle.
+    - scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Light
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Dark
+
+plugins:
+  - search
+
+markdown_extensions:
+  # The ledger is full of inline and display math. Without arithmatex it renders as literal dollars.
+  - pymdownx.arithmatex:
+      generic: true
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.superfences
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+# MathJax loads beside the page and not in front of it, and nothing after it waits on the download.
+extra_javascript:
+  - javascript/mathjax.js
+  - path: https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js
+    async: true
+  - javascript/window.js
+
+# The site fetches the heading face beside its stylesheet instead of from inside it, and the two load
+# together.
+extra_css:
+  - https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&display=swap
+  - stylesheets/window.css
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/dstroy0/window
+
+nav:
+  - Home: index.md
+  - The conditions of use: condition_of_use.md
+  - Licensing: licensing.md

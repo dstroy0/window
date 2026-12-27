@@ -114,7 +114,7 @@ def _anchor(start):
     """
     at = start
     while at != os.path.dirname(at):
-        if os.path.isdir(os.path.join(at, "src", "cu", "engine")):
+        if os.path.isfile(os.path.join(at, "repotools.toml")):
             return at
         at = os.path.dirname(at)
     return start

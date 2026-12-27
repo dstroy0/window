@@ -14,7 +14,7 @@ prefix = "WINDOW"
 # This repository retains its tools under utils/maint/ and not tools/, the only line that
 # differs from the template. Every tool asks for the type and never for the directory.
 source = ["includes"]
-docs = ["docs"]
+docs = ["docs", "theory"]
 tests = ["utils/test"]
 tools = "utils/maint"
 scratch = "build"

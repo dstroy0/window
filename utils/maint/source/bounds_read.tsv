@@ -1,0 +1,4 @@
+# The copies of a text by its own length that a person read, one row each, for bounds_check.py. A row's columns, tab
+# separated, are the path, the function, the place and the text. Then come the copy's order among the same four and
+# the verdict, bounded or unread. Last come the digest of the text that a bounded read rests on, and why.
+# unread ceiling: 0
