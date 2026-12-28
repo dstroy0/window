@@ -812,6 +812,12 @@ static void wayland_global_removed(WaylandDisplay *display, WaylandEvent *event)
 static void wayland_event(WaylandDisplay *display, WaylandEvent *event)
 {
     WaylandWire *const wire = display->wire;
+    if (event->object == WAYLAND_DISPLAY_ID)
+    {
+        // the wire handled the event, and a delete_id comes here too
+        wayland_clipboard_id_free(display, wayland_take_u32(event));
+        return;
+    }
     if (event->object == display->registry)
     {
         if (event->opcode == WL_REGISTRY_GLOBAL)

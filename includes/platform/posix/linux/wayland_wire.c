@@ -422,7 +422,12 @@ int wayland_wire_next(WaylandWire *wire, WaylandEvent *event)
         if (event->object == WAYLAND_DISPLAY_ID)
         {
             wayland_display_event(wire, event);
-            continue;
+            if (event->opcode != WL_DISPLAY_DELETE_ID)
+            {
+                continue;
+            }
+            // the caller reads the id too, from the start of the arguments
+            event->at = 0u;
         }
         return 1;
     }

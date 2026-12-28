@@ -77,11 +77,13 @@ typedef struct
     char content[];
 } WaylandCopied;
 
-// a copy offered to the compositor: its wl_data_source, 0 for a free place, and its record
+// a copy offered to the compositor: its wl_data_source, 0 for a free place, and its record. `withdrawn` is 1 from the
+// destroy of the source until the compositor gives its id back. A paste of it can be on its way until then
 typedef struct
 {
     WaylandId id;
     WaylandCopied *copied;
+    int withdrawn;
 } WaylandSource;
 
 // a program that pastes a copy of this one: its pipe, the record, the form, and the bytes that it took. No record
@@ -108,9 +110,9 @@ typedef struct
 // this program reads. `changed` is 1 while the compositor waits to hear of a change of it. Then come the types of the
 // other program's selection, a bit for each, the pastes that wait, and the count of all of them.
 //
-// The rest is the window thread's own. It holds the copies offered and the last one, and the programs that paste. Then
-// comes the offer that arrives, with its types and its mark. Last are the offer of the selection and the offer of a
-// drag, which the window does not take
+// The rest is the window thread's own. It holds the copies offered, the last one with its serial, and the programs that
+// paste. Then comes the offer that arrives, with its types and its mark. Last are the offer of the selection and the
+// offer of a drag, which the window does not take
 typedef struct
 {
     embed_atomic_u32 lock;
@@ -122,6 +124,7 @@ typedef struct
     unsigned int asked;
     WaylandSource sources[WAYLAND_SOURCES];
     WaylandId source;
+    embed_u32 source_serial;
     WaylandServed served[WAYLAND_SERVED];
     WaylandId arriving;
     embed_u32 arriving_types;
@@ -388,10 +391,26 @@ static void wayland_source_offered(WaylandWire *wire, WaylandId source, const ch
 // a wl_data_source let go, with its record
 static void wayland_source_ended(WaylandWire *wire, WaylandSource *source)
 {
-    wayland_plain(wire, source->id, WL_DATA_SOURCE_DESTROY);
+    wayland_plain(wire, source->withdrawn ? 0u : source->id, WL_DATA_SOURCE_DESTROY);
     WaylandCopied *const copied = source->copied;
-    *source = (WaylandSource){0u, EMBED_NULL};
+    *source = (WaylandSource){0u, EMBED_NULL, 0};
     wayland_copied_let_go(copied);
+}
+
+// The last selection withdrawn where the reader gave no input since. The compositor mutter ignores a selection with the
+// serial of the one in force. It sends no cancel of it. With no selection in force it takes the serial again
+static void wayland_source_withdraw(WaylandDisplay *display)
+{
+    for (unsigned int at = 0u; at < WAYLAND_SOURCES; at += 1u)
+    {
+        WaylandSource *const source = &s_clipboard.sources[at];
+        const int last = (source->id != 0u) && (source->id == s_clipboard.source) && !source->withdrawn;
+        if (last && (s_clipboard.source_serial == display->input_serial))
+        {
+            wayland_plain(display->wire, source->id, WL_DATA_SOURCE_DESTROY);
+            source->withdrawn = 1;
+        }
+    }
 }
 
 // The place for a new source. The compositor cancels each selection that another replaces, and the place is free then.
@@ -419,6 +438,7 @@ static WaylandSource *wayland_source_place(WaylandWire *wire)
 static void wayland_selection_set(WaylandDisplay *display, WaylandCopied *copied)
 {
     WaylandWire *const wire = display->wire;
+    wayland_source_withdraw(display);
     // the place goes first, as it keeps the last selection
     WaylandSource *const place = (copied != EMBED_NULL) ? wayland_source_place(wire) : EMBED_NULL;
     s_clipboard.source = 0u;
@@ -448,6 +468,7 @@ static void wayland_selection_set(WaylandDisplay *display, WaylandCopied *copied
         wayland_put_u32(wire, s_clipboard.source);
         wayland_put_u32(wire, display->input_serial);
         wayland_request_end(wire);
+        s_clipboard.source_serial = display->input_serial;
     }
     (void)wayland_wire_flush(wire);
 }
@@ -686,7 +707,7 @@ static void wayland_source_event(WaylandDisplay *display, WaylandSource *source,
         }
         return;
     }
-    if (event->opcode != WL_DATA_SOURCE_CANCELLED)
+    if ((event->opcode != WL_DATA_SOURCE_CANCELLED) || source->withdrawn)
     {
         return;
     }
@@ -705,6 +726,17 @@ static void wayland_source_event(WaylandDisplay *display, WaylandSource *source,
     wayland_copied_let_go(before);
     // a program that pastes this copy still holds its record, and gets the rest of it
     wayland_source_ended(display->wire, source);
+}
+
+void wayland_clipboard_id_free(WaylandDisplay *display, WaylandId id)
+{
+    for (unsigned int at = 0u; at < WAYLAND_SOURCES; at += 1u)
+    {
+        if (s_clipboard.sources[at].withdrawn && (s_clipboard.sources[at].id == id))
+        {
+            wayland_source_ended(display->wire, &s_clipboard.sources[at]);
+        }
+    }
 }
 
 int wayland_clipboard_event(WaylandDisplay *display, WaylandEvent *event)
@@ -780,7 +812,7 @@ void wayland_clipboard_close(void)
     for (unsigned int at = 0u; at < WAYLAND_SOURCES; at += 1u)
     {
         wayland_copied_let_go(s_clipboard.sources[at].copied);
-        s_clipboard.sources[at] = (WaylandSource){0u, EMBED_NULL};
+        s_clipboard.sources[at] = (WaylandSource){0u, EMBED_NULL, 0};
     }
     int descriptors[WAYLAND_ASKS];
     wayland_clipboard_locked();

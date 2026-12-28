@@ -465,6 +465,8 @@ void wayland_clipboard_close(void);
 void wayland_clipboard_turn(WaylandDisplay *display);
 // one event of the clipboard's objects: 1, or 0 where the event is of another object
 int wayland_clipboard_event(WaylandDisplay *display, WaylandEvent *event);
+// an id that the compositor gave back: the copy that a source of it still kept, let go
+void wayland_clipboard_id_free(WaylandDisplay *display, WaylandId id);
 // the pipes of the programs that paste, WAYLAND_SERVED at most, for the wait of the loop: their count
 unsigned int wayland_clipboard_waits(KernelWait *waits);
 // the pipes of that wait that have room, written to
