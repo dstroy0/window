@@ -28,6 +28,9 @@ WORDS = ["-std=c11", "-O2", "-w", "-DMMGR_ENABLE_DMA=0", "-DMMGR_ENABLE_EXTRAM=0
 # the names that each program gives: its entry, what its build bundles, its owners and its settings
 GIVEN = re.compile(r"program_main|bundled_\w+|platform_place_\w+")
 
+# The calls of macOS that its sources make through libSystem. A header of these parts uses each word for a call of its own
+SYSTEM = {"darwin": {"open", "close", "read", "write"}}
+
 
 def this_machine():
     system, machine = platform.system(), {"AMD64": "x86_64", "arm64": "aarch64"}.get(platform.machine(), platform.machine())
@@ -81,7 +84,8 @@ def check(target, headers):
         for kind, name in names or ():
             if kind == "U":
                 called.setdefault(plain(name), []).append(os.path.relpath(source, TOP).replace("\\", "/"))
-    left = {name: users for name, users in called.items() if name not in defined and name in headers and not GIVEN.fullmatch(name)}
+    system = next((names for word, names in SYSTEM.items() if word in target), set())
+    left = {name: users for name, users in called.items() if name not in defined and name not in system and name in headers and not GIVEN.fullmatch(name)}
     for name, users in sorted(left.items()):
         print("  %s, called by %s" % (name, " ".join(users[:3])))
     for source, why in refused[:6]:
