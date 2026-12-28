@@ -312,19 +312,36 @@ static void wayland_edges_drawn(const WaylandSystem *system, WaylandBuffer *buff
 }
 
 // The size of the viewport's destination for the frame: its pixels over the scale, in the compositor's units. A
-// compositor with no viewporter takes the integer scale of the buffer in its place
+// compositor with no viewporter takes the integer scale of the buffer in its place.
+// The window geometry takes the same size at each change. Unset, it spans every subsurface. While a button is down,
+// the pointer's subsurface follows the pointer outside the window. The compositor then keeps the box's corner in place
+// and moves the window, each motion further
 static void wayland_frame_placed(WaylandSystem *system)
 {
     WaylandWire *const wire = system->display->wire;
+    const unsigned int across = ((system->frame_width * WAYLAND_SCALE_UNIT) + (system->scale / 2u)) / system->scale;
+    const unsigned int down = ((system->frame_height * WAYLAND_SCALE_UNIT) + (system->scale / 2u)) / system->scale;
+    // a size of zero is a protocol error, and a frame always holds a pixel
+    const unsigned int wide = (across > 0u) ? across : 1u;
+    const unsigned int tall = (down > 0u) ? down : 1u;
+    if (((wide != system->geometry_across) || (tall != system->geometry_down)) &&
+        wayland_request(wire, system->xdg_surface, XDG_SURFACE_SET_WINDOW_GEOMETRY))
+    {
+        wayland_put_i32(wire, 0);
+        wayland_put_i32(wire, 0);
+        // the sides are far inside an int
+        wayland_put_i32(wire, (embed_i32)wide);
+        wayland_put_i32(wire, (embed_i32)tall);
+        wayland_request_end(wire);
+        system->geometry_across = wide;
+        system->geometry_down = tall;
+    }
     if (system->viewport != 0u)
     {
-        const unsigned int across = ((system->frame_width * WAYLAND_SCALE_UNIT) + (system->scale / 2u)) / system->scale;
-        const unsigned int down = ((system->frame_height * WAYLAND_SCALE_UNIT) + (system->scale / 2u)) / system->scale;
         if (wayland_request(wire, system->viewport, WP_VIEWPORT_SET_DESTINATION))
         {
-            // the sides are far inside an int
-            wayland_put_i32(wire, (embed_i32)((across > 0u) ? across : 1u));
-            wayland_put_i32(wire, (embed_i32)((down > 0u) ? down : 1u));
+            wayland_put_i32(wire, (embed_i32)wide);
+            wayland_put_i32(wire, (embed_i32)tall);
             wayland_request_end(wire);
         }
     }

@@ -92,6 +92,7 @@
 #define XDG_WM_BASE_PING 0u
 #define XDG_SURFACE_DESTROY 0u
 #define XDG_SURFACE_GET_TOPLEVEL 1u
+#define XDG_SURFACE_SET_WINDOW_GEOMETRY 3u
 #define XDG_SURFACE_ACK_CONFIGURE 4u
 #define XDG_SURFACE_CONFIGURE 0u
 #define XDG_TOPLEVEL_DESTROY 0u
@@ -295,6 +296,9 @@ struct WaylandSystem
     WaylandId pool;
     unsigned int frame_width;
     unsigned int frame_height;
+    // the window geometry last given to the compositor, in its units: 0 until the first commit gives it
+    unsigned int geometry_across;
+    unsigned int geometry_down;
     WaylandBuffer buffers[WAYLAND_BUFFERS];
     // a present that found no free buffer, which the next release commits
     int present_waiting;
