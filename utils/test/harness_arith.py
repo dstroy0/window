@@ -15,6 +15,7 @@ Each program writes the bits of each answer on a fixed set of inputs. The Lean p
 the model on the same inputs. The arm fails on the first line where the two differ."""
 
 import glob
+import glob
 import os
 import re
 import subprocess
@@ -29,9 +30,12 @@ import harness_cli  # noqa: E402
 import harness_unity  # noqa: E402
 
 ROOT = findroot.root()
-THEORY = os.path.join(ROOT, "theory", "arith")
-MATCH_SOURCE = os.path.join(ROOT, "utils", "test", "includes", "base", "arith", "prove", "match_values.c")
-ARITH_SOURCE = os.path.join(ROOT, "includes", "base", "arith", "arith.c")
+# the repository that has the theory: this one, or the dep that has it
+OWNER = next((top for top in [ROOT, *sorted(glob.glob(os.path.join(ROOT, "deps", "*")))]
+              if os.path.isdir(os.path.join(top, "theory", "arith"))), ROOT)
+THEORY = os.path.join(OWNER, "theory", "arith")
+MATCH_SOURCE = os.path.join(OWNER, "utils", "test", "includes", "base", "arith", "prove", "match_values.c")
+ARITH_SOURCE = os.path.join(OWNER, "includes", "base", "arith", "arith.c")
 OUT = os.path.join(ROOT, "build", "arith")
 # the words of ui/cli/build.sh that change what a double operation gives: the levels of optimization and the vector
 # unit. Each row compiles once
