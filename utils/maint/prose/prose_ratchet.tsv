@@ -113,7 +113,6 @@ utils/maint/tree/reorganize_src.ps1	2
 utils/maint/tree/reorganize_tools.ps1	7
 utils/maint/tree/write_survey.py	17
 utils/maint/who/who_table.py	4
-utils/maint/who/who_table.sh	1
 utils/test/harness_evidence.py	2
 utils/test/harness_record.py	21
 utils/test/harness_sonarqube.py	7
