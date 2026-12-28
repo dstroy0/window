@@ -407,7 +407,7 @@ def suite_built(root, suite_dir, unity, library, target, suffix, libraries, run,
     # library keeps the report to the end of the process, and an end before its flush leaves none
     unity_words = ["-DUNITY_OUTPUT_CHAR(a)=cli_unity_output_char(a)", "-DUNITY_OUTPUT_CHAR_HEADER_DECLARATION=cli_unity_output_char(int)"]
     # Unity on Linux, with no C library, has no math of the system. Its jump out of a failed or ignored test goes through
-    # the support code's own setjmp (cli_unity_jump.h), not <setjmp.h>. Windows and macOS keep their C library's
+    # the support code's own setjmp (suite_jump.h), not <setjmp.h>. Windows and macOS keep their C library's
     if target.endswith("-linux-gnu") or target.endswith("-linux-musl"):
         unity_words += ["-DUNITY_EXCLUDE_SETJMP_H", "-DUNITY_EXCLUDE_MATH_H",
                         "-include", os.path.join(root, support_folder(root), "suite_jump.h"),
