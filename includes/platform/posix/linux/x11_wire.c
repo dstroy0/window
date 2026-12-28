@@ -373,7 +373,7 @@ static int x11_packet(X11Wire *wire, embed_u64 awaited, unsigned char head[32])
     if (code == X11_MAPPING_NOTIFY)
     {
         // Keyboard (1) and Modifier (0) change the map of the keys, which the next key reads again
-        wire->keys_loaded = wire->keys_loaded && (head[4] == 2u);
+        wire->keys.loaded = wire->keys.loaded && (head[4] == 2u);
         return X11_PACKET_OTHER;
     }
     unsigned char record[X11_EVENT_BYTES];

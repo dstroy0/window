@@ -391,6 +391,35 @@ void x11_poly_fill_rectangle(X11Wire *wire, X11Id drawable, X11Id gc, const X11R
 unsigned int x11_key_lookup(X11Wire *wire, unsigned int keycode, unsigned int state, embed_u32 *keysym, char *text,
                             unsigned int capacity);
 
+// The keycodes that a keyboard of the core protocol has at most, 8 to 255, and the keysyms that one keycode has at most
+#define X11_KEYCODES 248u
+#define X11_KEYSYMS_PER_MAX 255u
+
+// A keyboard as the core protocol models it, apart from any connection. The X server gives it whole, and the Wayland
+// client builds it from the compositor's keymap, as XWayland builds the core map from XKB. Thus both read a key one
+// way. It holds the range of the keycodes, the keysyms of each keycode, `keysyms_per` a keycode, and the meanings of
+// the modifiers that ResetModMap finds. `loaded` is 1 once every field holds
+typedef struct
+{
+    int loaded;
+    unsigned int min_keycode;
+    unsigned int max_keycode;
+    unsigned int keysyms_per;
+    embed_u32 keysyms[X11_KEYCODES * X11_KEYSYMS_PER_MAX];
+    embed_u32 lock_meaning;
+    unsigned int mode_switch;
+    unsigned int num_lock;
+} X11Keys;
+
+// The meanings of Lock and of the modifiers of Mode_switch and Num_Lock in `keys`, from the modifier map `map`, as
+// ResetModMap finds them. The map is 8 rows of `per_modifier` keycodes: Shift, Lock, Control, then Mod1 to Mod5. A
+// keycode of 0 holds no key
+void x11_keys_modifiers(X11Keys *keys, const unsigned char *map, unsigned int per_modifier);
+
+// x11_key_lookup on the keyboard `keys`, which needs no connection
+unsigned int x11_keys_lookup(const X11Keys *keys, unsigned int keycode, unsigned int state, embed_u32 *keysym,
+                             char *text, unsigned int capacity);
+
 // The lower and the upper case of `keysym`, as Xlib's XConvertCase gives them. A legacy keysym goes to its code point
 // through the exact mappings of keysymdef.h. The code point then goes through the simple case mappings of Unicode.
 // The result goes back to a legacy keysym where one maps to it. x11_case_tables.h holds the three tables

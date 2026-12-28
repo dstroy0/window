@@ -32,9 +32,6 @@
 // the bytes of a host name, of the text of a display, and of a path of a socket
 #define X11_HOST_BYTES 256u
 #define X11_PATH_BYTES 108u
-// the keycodes that a server has at most, 8 to 255, and the keysyms that one keycode has at most
-#define X11_KEYCODES 248u
-#define X11_KEYSYMS_PER_MAX 255u
 // the bytes of the header of PutImage, and the units of the largest request that XPutImage sends
 #define X11_PUT_IMAGE_HEADER 24u
 #define X11_PUT_IMAGE_UNITS_MAX 65536u
@@ -93,14 +90,8 @@ struct X11Wire
     X11Format formats[X11_FORMATS];
     unsigned int format_count;
     X11Screen screen;
-    // the keyboard, read when a key first needs it and again after a MappingNotify, as _XKeyInitialize reads it. That
-    // is the keysyms of each keycode, `keysyms_per` a keycode, and the meanings of the modifiers that ResetModMap finds
-    int keys_loaded;
-    unsigned int keysyms_per;
-    embed_u32 keysyms[X11_KEYCODES * X11_KEYSYMS_PER_MAX];
-    embed_u32 lock_meaning;
-    unsigned int mode_switch;
-    unsigned int num_lock;
+    // the keyboard, read when a key first needs it and again after a MappingNotify, as _XKeyInitialize reads it
+    X11Keys keys;
 };
 
 // The calls that one of the x11_wire files makes into another. The file that defines each one describes it

@@ -27,9 +27,11 @@ window_body_of() {
             WINDOW_BODY=("$platform/posix/macos/macos_window.c" "$platform/posix/macos/macos_pad.c")
             WINDOW_LIBRARIES=(-lobjc -framework AppKit -framework QuartzCore -framework CoreGraphics
                               -framework CoreFoundation -framework IOKit) ;;
-        # the window of Linux speaks the X protocol through its own client, and links no library of X
+        # The window of Linux speaks Wayland or the X protocol through its own clients, and links no library of
+        # either. linux_system.c picks the body as the program runs
         *)
-            WINDOW_BODY=("$platform/posix/linux"/{x11_window,x11_wire,x11_wire_requests,linux_pad}.c)
+            WINDOW_BODY=("$platform/posix/linux"/{linux_system,wayland_window,wayland_wire,wayland_keymap}.c
+                         "$platform/posix/linux"/{x11_window,x11_wire,x11_wire_requests,linux_pad}.c)
             WINDOW_LIBRARIES=() ;;
     esac
 }

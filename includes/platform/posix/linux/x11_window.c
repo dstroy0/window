@@ -17,13 +17,14 @@
 #include "cellularum_laboro/cellularum_laboro.h"
 #include "memoria_operor/memoria_operor.h"
 
-#include "base/system_calls/system_calls.h"
 #include "../../../window/xsettings/xsettings.h"
-#include "platform/posix/posix_kernel.h"
+#include "base/system_calls/system_calls.h"
 #include "linux_pad.h"
+#include "linux_system.h"
+#include "platform/posix/posix_kernel.h"
 #include "x11_wire.h"
 
-struct System
+struct X11System
 {
     int taken;
     X11Wire *display;
@@ -63,8 +64,8 @@ struct System
     X11Id state_maximized_vertical;
     X11Id settings_owner;
     X11Id settings;
-    System *owner;
-    System *owned;
+    X11System *owner;
+    X11System *owned;
     // where the top left of the client is on the root, for the surfaces of the pointers. The window reads it from the
     // server when the server maps or moves the window. It keeps it from the root and client places of each pointer
     // event, with no request to the server
@@ -166,7 +167,7 @@ struct System
 #define SYSTEM_XK_ALT_R 0xffeau
 #define SYSTEM_XK_DELETE 0xffffu
 
-static System s_systems[SYSTEM_WINDOWS];
+static X11System s_systems[SYSTEM_WINDOWS];
 // the icon property's words: each icon's width and height and then its pixels
 static embed_u32 s_icon_words[4u + (THREAD_ICON_SMALL * THREAD_ICON_SMALL) + (ICON_LARGE * ICON_LARGE)];
 // the settings of the desktop as the last read gave them
@@ -175,8 +176,8 @@ static unsigned char s_settings[SYSTEM_SETTINGS_BYTES];
 typedef struct
 {
     X11Wire *display;
-    System *system;
-    const System *system_read;
+    X11System *system;
+    const X11System *system_read;
     unsigned int width;
     unsigned int height;
     unsigned int from;
@@ -200,7 +201,7 @@ typedef struct
     const Raster *raster;
 } SystemX11Ctx;
 // the first record no window is on, cleared and taken: EMBED_NULL where every one is
-static System *system_record_take(void)
+static X11System *system_record_take(void)
 {
     for (unsigned int at = 0u; at < SYSTEM_WINDOWS; at += 1u)
     {
@@ -290,7 +291,7 @@ EMBED_INLINE unsigned int system_radius_get(const SystemX11Ctx *args)
 // each copy off the corners. A compositor would then show the pixels that the corners had before the outline
 EMBED_INLINE void system_outline_set(const SystemX11Ctx *args)
 {
-    System *const system = args->system;
+    X11System *const system = args->system;
     const unsigned int radius = EMBED_CALL(system_radius_get, SystemX11Ctx, .system_read = system);
     if ((system->shape_opcode == 0u) || ((radius == system->corner_radius) && (system->width == system->shaped_width) &&
                                          (system->height == system->shaped_height)))
@@ -341,7 +342,7 @@ EMBED_INLINE void system_outline_set(const SystemX11Ctx *args)
 // part off the back
 EMBED_INLINE void system_border_draw(const SystemX11Ctx *args)
 {
-    System *const system = args->system;
+    X11System *const system = args->system;
     const Color color = system->focused ? system->border_active : system->border_inactive;
     if ((system->frame_width == 0u) || (color == 0u) || system->maximized || system->decorated ||
         (system->width < 2u) || (system->height < 2u))
@@ -390,7 +391,7 @@ EMBED_INLINE void system_border_draw(const SystemX11Ctx *args)
 // clears the columns before its inset at the two sides. The corners lie on the window's sides, as the outline's do
 EMBED_INLINE void system_corners_cleared(const SystemX11Ctx *args)
 {
-    System *const system = args->system;
+    X11System *const system = args->system;
     const unsigned int radius = EMBED_CALL(system_radius_get, SystemX11Ctx, .system_read = system);
     if ((system->depth != 32u) || (system->frame_width == 0u) || (radius == 0u))
     {
@@ -440,7 +441,7 @@ EMBED_INLINE void system_area_copy(const SystemX11Ctx *args)
 // them, and the next raster brings the border
 EMBED_INLINE void system_sized(const SystemX11Ctx *args)
 {
-    System *const system = args->system;
+    X11System *const system = args->system;
     if ((args->width == system->width) && (args->height == system->height))
     {
         return;
@@ -456,7 +457,7 @@ EMBED_INLINE void system_sized(const SystemX11Ctx *args)
 // The whole back copied to the window in one request, and sent. The call sends nothing before the first present
 EMBED_INLINE void system_back_shown(const SystemX11Ctx *args)
 {
-    System *const system = args->system;
+    X11System *const system = args->system;
     if (system->frame_width == 0u)
     {
         return;
@@ -470,7 +471,7 @@ EMBED_INLINE void system_back_shown(const SystemX11Ctx *args)
 // its pixmap, and the same id then names the new pixmap. The pixels of a new pixmap have no defined value
 EMBED_INLINE void system_frame_sized(const SystemX11Ctx *args)
 {
-    System *const system = args->system;
+    X11System *const system = args->system;
     if (system->frame_width != 0u)
     {
         x11_free_pixmap(system->display, system->frame);
@@ -489,7 +490,7 @@ EMBED_INLINE void system_frame_sized(const SystemX11Ctx *args)
 // because the new pixmaps hold no defined pixels. A border of a new color goes to the window with the whole back
 EMBED_INLINE void system_append(const SystemX11Ctx *args)
 {
-    System *const system = args->system;
+    X11System *const system = args->system;
     const Raster *const raster = args->raster;
     if ((raster->pixels == EMBED_NULL) || (raster->width == 0u) || (raster->height == 0u))
     {
@@ -554,7 +555,7 @@ EMBED_INLINE void system_append(const SystemX11Ctx *args)
 // The border drawn on the back again in the color for the window's focus, and the back shown where the color changed
 EMBED_INLINE void system_border_shown(const SystemX11Ctx *args)
 {
-    System *const system = args->system;
+    X11System *const system = args->system;
     const Color border_before = system->border_drawn;
     EMBED_CALL(system_border_draw, SystemX11Ctx, .system = system);
     if (border_before != system->border_drawn)
@@ -568,7 +569,7 @@ EMBED_INLINE void system_border_shown(const SystemX11Ctx *args)
 // copy takes the border and the cleared corners off, and they go on again where the window has them
 EMBED_INLINE void system_edges_set(const SystemX11Ctx *args)
 {
-    System *const system = args->system;
+    X11System *const system = args->system;
     EMBED_CALL(system_outline_set, SystemX11Ctx, .system = system);
     if ((args->state != 0u) && (system->frame_width != 0u))
     {
@@ -586,7 +587,7 @@ EMBED_INLINE void system_edges_set(const SystemX11Ctx *args)
 // the window's state of maximized read again from the window manager, and its edges set to it
 EMBED_INLINE void system_edge_read(const SystemX11Ctx *args)
 {
-    System *const system = args->system;
+    X11System *const system = args->system;
     const int maximized = EMBED_CALL(system_maximized_read, SystemX11Ctx, .system_read = system);
     const int changed = maximized != system->maximized;
     system->maximized = maximized;
@@ -794,16 +795,16 @@ EMBED_INLINE int system_direction(const SystemX11Ctx *args)
     return (args->hit < 13u) ? s_directions[args->hit] : -1;
 }
 
-int system_motion_reduce(const SystemPositionCfg *args)
+int x11_system_motion_reduce(const X11System *system)
 {
-    if (args->system_read->settings_owner == X11_NONE)
+    if (system->settings_owner == X11_NONE)
     {
         return 0;
     }
     // the read fails alone where the window of the settings went, and the connection goes on
     X11Property property = {.out = s_settings, .capacity = EMBED_SIZEOF(s_settings)};
-    const int requested = x11_get_property(args->system_read->display, args->system_read->settings_owner,
-                                           args->system_read->settings, X11_NONE, &property);
+    const int requested =
+        x11_get_property(system->display, system->settings_owner, system->settings, X11_NONE, &property);
     int enabled = 1;
     const int read =
         requested && (property.format == 8u) && (property.after == 0ULL) &&
@@ -811,17 +812,17 @@ int system_motion_reduce(const SystemPositionCfg *args)
     return read && !enabled;
 }
 
-int system_scheme_light(const SystemPositionCfg *args)
+int x11_system_scheme_light(const X11System *system)
 {
-    if (args->system_read->settings_owner == X11_NONE)
+    if (system->settings_owner == X11_NONE)
     {
         return 0;
     }
     // A desktop that names its theme gives a light scheme where the name does not hold "dark". A desktop that names
     // none gives no light scheme
     X11Property property = {.out = s_settings, .capacity = EMBED_SIZEOF(s_settings)};
-    const int requested = x11_get_property(args->system_read->display, args->system_read->settings_owner,
-                                           args->system_read->settings, X11_NONE, &property);
+    const int requested =
+        x11_get_property(system->display, system->settings_owner, system->settings, X11_NONE, &property);
     int dark = 1;
     const int read =
         requested && (property.format == 8u) && (property.after == 0ULL) &&
@@ -1094,7 +1095,7 @@ static void system_event(const SystemX11Ctx *args)
     }
 }
 
-void system_display_max(const SystemWidthCfg *args)
+void x11_system_display_max(const SystemWidthCfg *args)
 {
     *args->width = 0u;
     *args->height = 0u;
@@ -1127,7 +1128,7 @@ static unsigned int system_monitors_read(X11Wire *display, X11Rectangle *monitor
     return 1u;
 }
 
-unsigned int platform_system_areas(const SystemAreasCfg *args)
+unsigned int x11_system_areas(const SystemAreasCfg *args)
 {
     if (args->max == 0u)
     {
@@ -1154,7 +1155,7 @@ unsigned int platform_system_areas(const SystemAreasCfg *args)
 // window manager maximizes it again on the next monitor
 static void system_display_next(const SystemX11Ctx *args)
 {
-    System *const system = args->system;
+    X11System *const system = args->system;
     X11Wire *const display = system->display;
     X11Rectangle monitors[MONITORS];
     const unsigned int count = system_monitors_read(display, monitors);
@@ -1318,9 +1319,9 @@ EMBED_INLINE void system_window_init(const SystemX11Ctx *args)
     x11_free_pixmap(display, clear);
 }
 
-System *system_open(const SystemPositionTitleCfg *args)
+X11System *x11_system_open(const SystemPositionTitleCfg *args)
 {
-    System *const system = system_record_take();
+    X11System *const system = system_record_take();
     if (system == EMBED_NULL)
     {
         mmgr_line_put(args->err_msg, command_line_message("window.all-open"));
@@ -1347,16 +1348,15 @@ System *system_open(const SystemPositionTitleCfg *args)
     x11_map_window(system->display, system->window);
     if (args->place->maximized)
     {
-        EMBED_CALL(system_table.act, SystemCfg, .system = system, .act = ACT_MAXIMIZE);
+        x11_system_act(system, ACT_MAXIMIZE);
     }
     (void)x11_wire_flush(system->display);
     return system;
 }
 
-System *system_owner_open(const SystemPositionTitleCfg *args)
+X11System *x11_system_owner_open(const SystemPositionTitleCfg *args, X11System *owner)
 {
-    System *const owner = args->owner;
-    System *const system = system_record_take();
+    X11System *const system = system_record_take();
     if (system == EMBED_NULL)
     {
         mmgr_line_put(args->err_msg, command_line_message("window.all-open"));
@@ -1416,19 +1416,19 @@ static void system_events_taken(const SystemX11Ctx *args)
     }
 }
 
-void system_run(const SystemCfg *args)
+void x11_system_run(X11System *system)
 {
     // the connection to the server, the pipe that wakes the thread, then the descriptors of the pads
     KernelWait waited[2u + LINUX_PADS_WAITS];
-    while (!args->system->closed)
+    while (!system->closed)
     {
-        EMBED_CALL(system_events_taken, SystemX11Ctx, .system = args->system);
-        if (args->system->closed)
+        EMBED_CALL(system_events_taken, SystemX11Ctx, .system = system);
+        if (system->closed)
         {
             break;
         }
-        waited[0] = (KernelWait){x11_wire_descriptor(args->system->display), KERNEL_POLLIN, 0};
-        waited[1] = (KernelWait){args->system->wake_pipe[0], KERNEL_POLLIN, 0};
+        waited[0] = (KernelWait){x11_wire_descriptor(system->display), KERNEL_POLLIN, 0};
+        waited[1] = (KernelWait){system->wake_pipe[0], KERNEL_POLLIN, 0};
         const unsigned int pads = EMBED_CALL(linux_pads_waits, LinuxPadsCfg, .waits = waited + 2);
         if (kernel_poll(waited, 2u + pads, -1) < 0)
         {
@@ -1438,98 +1438,98 @@ void system_run(const SystemCfg *args)
         if (waited[1].revents & KERNEL_POLLIN)
         {
             char drained[64];
-            while (kernel_read(args->system->wake_pipe[0], drained, EMBED_SIZEOF(drained)) ==
+            while (kernel_read(system->wake_pipe[0], drained, EMBED_SIZEOF(drained)) ==
                    (kernel_ssize)EMBED_SIZEOF(drained))
             {
                 // each pass empties the pipe of as much as it reads
             }
-            args->system->events->woken(args->system->context);
+            system->events->woken(system->context);
         }
     }
 }
 
-void system_pumped(const SystemCfg *args)
+void x11_system_pumped(X11System *system)
 {
-    EMBED_CALL(system_events_taken, SystemX11Ctx, .system = args->system);
+    EMBED_CALL(system_events_taken, SystemX11Ctx, .system = system);
 }
 
-void *system_native(const SystemPositionCfg *args)
+void *x11_system_native(const X11System *system)
 {
-    return (void *)(unsigned long)args->system_read->window;
+    return (void *)(unsigned long)system->window;
 }
 
 // an input of a pad given to the window `context` as its other inputs go
 static void system_pad_input(void *context, const Input *input)
 {
-    const System *const system = (const System *)context;
+    const X11System *const system = (const X11System *)context;
     EMBED_CALL(system->events->input, EachInputCfg, .context = system->context, .input = input);
 }
 
-int system_pads(const SystemPadsCfg *args)
+int x11_system_pads(X11System *system, const SystemPadsCfg *args)
 {
     if (!args->on)
     {
-        EMBED_CALL(linux_pads_off, LinuxPadsCfg, .context = args->system);
+        EMBED_CALL(linux_pads_off, LinuxPadsCfg, .context = system);
         return 0;
     }
-    return EMBED_CALL(linux_pads_on, LinuxPadsCfg, .each = system_pad_input, .context = args->system, .pads = args);
+    return EMBED_CALL(linux_pads_on, LinuxPadsCfg, .each = system_pad_input, .context = system, .pads = args);
 }
 
-void system_close(const SystemCfg *args)
+void x11_system_close(X11System *system)
 {
-    args->system->closed = 1;
-    EMBED_CALL(linux_pads_off, LinuxPadsCfg, .context = args->system);
-    if (args->system->display == EMBED_NULL)
+    system->closed = 1;
+    EMBED_CALL(linux_pads_off, LinuxPadsCfg, .context = system);
+    if (system->display == EMBED_NULL)
     {
         return;
     }
-    x11_free_gc(args->system->display, args->system->gc);
-    if (args->system->frame_width != 0u)
+    x11_free_gc(system->display, system->gc);
+    if (system->frame_width != 0u)
     {
-        x11_free_pixmap(args->system->display, args->system->frame);
-        x11_free_pixmap(args->system->display, args->system->back);
+        x11_free_pixmap(system->display, system->frame);
+        x11_free_pixmap(system->display, system->back);
     }
-    x11_destroy_window(args->system->display, args->system->window);
-    if (args->system->depth == 32u)
+    x11_destroy_window(system->display, system->window);
+    if (system->depth == 32u)
     {
-        x11_free_gc(args->system->display, args->system->opaque_gc);
-        x11_free_colormap(args->system->display, args->system->colormap);
+        x11_free_gc(system->display, system->opaque_gc);
+        x11_free_colormap(system->display, system->colormap);
     }
-    (void)x11_wire_flush(args->system->display);
-    if (args->system->owner != EMBED_NULL)
+    (void)x11_wire_flush(system->display);
+    if (system->owner != EMBED_NULL)
     {
         // the connection is the owner's and stays open
-        args->system->owner->owned = EMBED_NULL;
+        system->owner->owned = EMBED_NULL;
     }
     else
     {
-        x11_wire_close(args->system->display);
+        x11_wire_close(system->display);
     }
-    args->system->display = EMBED_NULL;
+    system->display = EMBED_NULL;
 }
 
-void system_free(const SystemCfg *args)
+void x11_system_free(X11System *system)
 {
-    if (args->system->owner == EMBED_NULL)
+    if (system->owner == EMBED_NULL)
     {
-        (void)kernel_close(args->system->wake_pipe[0]);
-        (void)kernel_close(args->system->wake_pipe[1]);
+        (void)kernel_close(system->wake_pipe[0]);
+        (void)kernel_close(system->wake_pipe[1]);
     }
-    args->system->taken = 0;
+    system->taken = 0;
 }
 
-void system_present(const SystemRasterCfg *args)
+void x11_system_present(X11System *system, const SystemRasterCfg *args)
 {
-    args->system->border_active = args->border_active;
-    args->system->border_inactive = args->border_inactive;
-    EMBED_CALL(system_append, SystemX11Ctx, .system = args->system, .raster = args->raster, .from = 0,
+    system->border_active = args->border_active;
+    system->border_inactive = args->border_inactive;
+    EMBED_CALL(system_append, SystemX11Ctx, .system = system, .raster = args->raster, .from = 0,
                .rows = args->raster->height);
 }
 
-void system_present_part(const SystemRasterCfg *args)
+void x11_system_present_part(X11System *system, const SystemRasterCfg *args)
 {
-    args->system->border_active = args->border_active;
-    args->system->border_inactive = args->border_inactive;
+    system->border_active = args->border_active;
+    system->border_inactive = args->border_inactive;
     if (!EMBED_CALL(glass_raster_rect.rect_empty, RasterRectCfg, .rect = args->part) && (args->part.y >= 0) &&
         (args->part.y < (int)args->raster->height))
     {
@@ -1540,19 +1540,19 @@ void system_present_part(const SystemRasterCfg *args)
                                       ? (unsigned int)args->part.height
                                       : args->raster->height - from;
         const int inside = args->part.x >= 0;
-        EMBED_CALL(system_append, SystemX11Ctx, .system = args->system, .raster = args->raster, .from = from,
-                   .rows = rows, .left = inside ? (unsigned int)args->part.x : 0u,
+        EMBED_CALL(system_append, SystemX11Ctx, .system = system, .raster = args->raster, .from = from, .rows = rows,
+                   .left = inside ? (unsigned int)args->part.x : 0u,
                    .columns = inside ? (unsigned int)args->part.width : 0u);
     }
 }
 
-void system_wake(const SystemCfg *args)
+void x11_system_wake(X11System *system)
 {
     const char one = 1;
-    (void)kernel_write(args->system->wake_pipe[1], &one, 1u);
+    (void)kernel_write(system->wake_pipe[1], &one, 1u);
 }
 
-int system_refresh_wait(void)
+int x11_system_refresh_wait(void)
 {
     // X11 gives no wait for the display's refresh to a window that draws through its own calls
     return 0;
@@ -1572,7 +1572,7 @@ EMBED_INLINE unsigned long system_icon_append(const SystemX11Ctx *args)
     return 2UL + pixels;
 }
 
-void system_icon(const SystemTitleIconCfg *args)
+void x11_system_icon(X11System *system, const SystemTitleIconCfg *args)
 {
     const unsigned long words = 4UL + ((unsigned long)args->title_icon->width * args->title_icon->height) +
                                 ((unsigned long)args->taskbar_icon->width * args->taskbar_icon->height);
@@ -1583,109 +1583,106 @@ void system_icon(const SystemTitleIconCfg *args)
     const unsigned long put =
         EMBED_CALL(system_icon_append, SystemX11Ctx, .data = s_icon_words, .raster = args->title_icon);
     (void)EMBED_CALL(system_icon_append, SystemX11Ctx, .data = s_icon_words + put, .raster = args->taskbar_icon);
-    const X11Id icon = x11_intern_atom(args->system->display, "_NET_WM_ICON", 0);
-    x11_change_property(args->system->display, args->system->window, icon, X11_ATOM_CARDINAL, 32u, s_icon_words, words);
-    (void)x11_wire_flush(args->system->display);
+    const X11Id icon = x11_intern_atom(system->display, "_NET_WM_ICON", 0);
+    x11_change_property(system->display, system->window, icon, X11_ATOM_CARDINAL, 32u, s_icon_words, words);
+    (void)x11_wire_flush(system->display);
 }
 
-void system_act(const SystemCfg *args)
+void x11_system_act(X11System *system, unsigned int act)
 {
-    X11Wire *const display = args->system->display;
+    X11Wire *const display = system->display;
     const X11Id root = x11_wire_screen(display)->root;
-    if (args->act == ACT_MINIMIZE)
+    if (act == ACT_MINIMIZE)
     {
         // WM_CHANGE_STATE of IconicState to the root, as XIconifyWindow sends it
         const embed_u32 iconic[5] = {SYSTEM_ICONIC_STATE, 0u, 0u, 0u, 0u};
-        x11_client_message(display, root, X11_SUBSTRUCTURE_REDIRECT_MASK | X11_SUBSTRUCTURE_NOTIFY_MASK,
-                           args->system->window, x11_intern_atom(display, "WM_CHANGE_STATE", 0), iconic);
+        x11_client_message(display, root, X11_SUBSTRUCTURE_REDIRECT_MASK | X11_SUBSTRUCTURE_NOTIFY_MASK, system->window,
+                           x11_intern_atom(display, "WM_CHANGE_STATE", 0), iconic);
     }
-    else if (args->act == ACT_MAXIMIZE)
+    else if (act == ACT_MAXIMIZE)
     {
         // the maximized state toggled, the two atoms the window manager reads as both
-        const embed_u32 toggled[5] = {2u, args->system->state_maximized_horizontal,
-                                      args->system->state_maximized_vertical, 1u, 0u};
-        x11_client_message(display, root, X11_SUBSTRUCTURE_REDIRECT_MASK | X11_SUBSTRUCTURE_NOTIFY_MASK,
-                           args->system->window, args->system->state, toggled);
+        const embed_u32 toggled[5] = {2u, system->state_maximized_horizontal, system->state_maximized_vertical, 1u, 0u};
+        x11_client_message(display, root, X11_SUBSTRUCTURE_REDIRECT_MASK | X11_SUBSTRUCTURE_NOTIFY_MASK, system->window,
+                           system->state, toggled);
     }
-    else if ((args->act == ACT_RAW_ON) || (args->act == ACT_RAW_OFF))
+    else if ((act == ACT_RAW_ON) || (act == ACT_RAW_OFF))
     {
         // The X input extension's raw motion selected on the root, or the selection taken off. A server with no
         // extension of version 2 leaves the window with no raw input
-        const int on = args->act == ACT_RAW_ON;
+        const int on = act == ACT_RAW_ON;
         unsigned int event_base = 0u;
         unsigned int error_base = 0u;
         unsigned int major = 0u;
         unsigned int minor = 0u;
         const int ready =
-            x11_query_extension(display, "XInputExtension", &args->system->input_opcode, &event_base, &error_base) &&
-            x11_xi_query_version(display, args->system->input_opcode, 2u, 0u, &major, &minor);
+            x11_query_extension(display, "XInputExtension", &system->input_opcode, &event_base, &error_base) &&
+            x11_xi_query_version(display, system->input_opcode, 2u, 0u, &major, &minor);
         if (ready)
         {
-            x11_xi_select_events(display, args->system->input_opcode, root, X11_XI_ALL_MASTER_DEVICES,
+            x11_xi_select_events(display, system->input_opcode, root, X11_XI_ALL_MASTER_DEVICES,
                                  on ? (1u << X11_XI_RAW_MOTION) : 0u);
         }
-        args->system->raw = on && ready;
+        system->raw = on && ready;
     }
-    else if (args->act == ACT_LOCK_ON)
+    else if (act == ACT_LOCK_ON)
     {
         // the pointer grabbed to the window and put in its middle; the window's own cursor of no pixels stays on it
-        args->system->locked =
-            x11_grab_pointer(display, args->system->window, 1,
-                             X11_BUTTON_PRESS_MASK | X11_BUTTON_RELEASE_MASK | X11_POINTER_MOTION_MASK,
-                             args->system->window) == (int)X11_GRAB_SUCCESS;
-        if (args->system->locked)
+        system->locked = x11_grab_pointer(display, system->window, 1,
+                                          X11_BUTTON_PRESS_MASK | X11_BUTTON_RELEASE_MASK | X11_POINTER_MOTION_MASK,
+                                          system->window) == (int)X11_GRAB_SUCCESS;
+        if (system->locked)
         {
             // a window's sides are far inside an int
-            x11_warp_pointer(display, args->system->window, (int)(args->system->width / 2u),
-                             (int)(args->system->height / 2u));
+            x11_warp_pointer(display, system->window, (int)(system->width / 2u), (int)(system->height / 2u));
         }
     }
-    else if (args->act == ACT_LOCK_OFF)
+    else if (act == ACT_LOCK_OFF)
     {
-        args->system->locked = 0;
+        system->locked = 0;
         x11_ungrab_pointer(display);
     }
-    else if (args->act == ACT_DISPLAY_NEXT)
+    else if (act == ACT_DISPLAY_NEXT)
     {
-        EMBED_CALL(system_display_next, SystemX11Ctx, .system = args->system);
+        EMBED_CALL(system_display_next, SystemX11Ctx, .system = system);
     }
-    else if ((args->act == ACT_DECORATED) || (args->act == ACT_UNDECORATED))
+    else if ((act == ACT_DECORATED) || (act == ACT_UNDECORATED))
     {
-        const int decorated = args->act == ACT_DECORATED;
-        const int changed = decorated != args->system->decorated;
-        args->system->decorated = decorated;
-        EMBED_CALL(system_hints_written, SystemX11Ctx, .system = args->system);
-        EMBED_CALL(system_edges_set, SystemX11Ctx, .system = args->system, .state = changed ? 1u : 0u);
+        const int decorated = act == ACT_DECORATED;
+        const int changed = decorated != system->decorated;
+        system->decorated = decorated;
+        EMBED_CALL(system_hints_written, SystemX11Ctx, .system = system);
+        EMBED_CALL(system_edges_set, SystemX11Ctx, .system = system, .state = changed ? 1u : 0u);
     }
     else
     {
-        args->system->events->closing(args->system->context);
+        system->events->closing(system->context);
     }
-    if (args->system->display != EMBED_NULL)
+    if (system->display != EMBED_NULL)
     {
-        (void)x11_wire_flush(args->system->display);
+        (void)x11_wire_flush(system->display);
     }
 }
 
-void system_on_position(const SystemPositionCfg *args)
+void x11_system_on_position(const X11System *system, WindowPosition *position)
 {
-    X11Wire *const display = args->system_read->display;
+    X11Wire *const display = system->display;
     unsigned int width = 0u;
     unsigned int height = 0u;
-    (void)x11_get_geometry(display, args->system_read->window, &width, &height);
+    (void)x11_get_geometry(display, system->window, &width, &height);
     int x = 0;
     int y = 0;
-    (void)x11_translate(display, args->system_read->window, x11_wire_screen(display)->root, 0, 0, &x, &y);
-    args->position_out->x = x;
-    args->position_out->y = y;
-    args->position_out->width = width;
-    args->position_out->height = height;
-    args->position_out->maximized = EMBED_CALL(system_maximized_read, SystemX11Ctx, .system_read = args->system_read);
+    (void)x11_translate(display, system->window, x11_wire_screen(display)->root, 0, 0, &x, &y);
+    position->x = x;
+    position->y = y;
+    position->width = width;
+    position->height = height;
+    position->maximized = EMBED_CALL(system_maximized_read, SystemX11Ctx, .system_read = system);
 }
 
-int platform_system_scale(const SystemPositionCfg *args)
+int x11_system_scale(const X11System *system)
 {
-    return EMBED_CALL(system_scale_get, SystemX11Ctx, .display = args->system_read->display);
+    return EMBED_CALL(system_scale_get, SystemX11Ctx, .display = system->display);
 }
 
 // The own surface of a pointer on X11: an override-redirect window of 32-bit color with alpha over every window. Its
@@ -1795,7 +1792,7 @@ static void system_pointer_open(SystemPointer *pointer)
     x11_shape_cleared(s_pointer_display, s_pointer_shape, pointer->window, X11_SHAPE_INPUT);
 }
 
-void system_pointer_put(const SystemPointerCfg *args)
+void x11_system_pointer_put(const X11System *system, const SystemPointerCfg *args)
 {
     if (args->at >= SYSTEM_POINTERS)
     {
@@ -1823,8 +1820,8 @@ void system_pointer_put(const SystemPointerCfg *args)
     const int pictured = (args->picture != EMBED_NULL) && (args->width > 0u) && (args->height > 0u) &&
                          (args->width <= POINTER_PIXELS_MAX) && (args->height <= POINTER_PIXELS_MAX);
     // the client's top left on the root is the window's own record, kept with no request to the server
-    const int x = args->x + ((args->system_read != EMBED_NULL) ? args->system_read->root_x : 0);
-    const int y = args->y + ((args->system_read != EMBED_NULL) ? args->system_read->root_y : 0);
+    const int x = args->x + ((system != EMBED_NULL) ? system->root_x : 0);
+    const int y = args->y + ((system != EMBED_NULL) ? system->root_y : 0);
     if (pictured)
     {
         // the picture's pixels go to the pixmap as the visual's own words of color and alpha
@@ -1864,9 +1861,8 @@ void system_pointer_put(const SystemPointerCfg *args)
     (void)x11_wire_flush(s_pointer_display);
 }
 
-void system_pointer_close(const SystemPointerCfg *args)
+void x11_system_pointer_close(void)
 {
-    (void)args;
     for (unsigned int at = 0u; at < SYSTEM_POINTERS; at += 1u)
     {
         system_pointer_release(&s_pointers[at]);

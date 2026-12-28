@@ -1122,21 +1122,60 @@ static embed_u32 x11_column(const embed_u32 *syms, unsigned int per, int column)
     return syms[(unsigned int)column];
 }
 
-// the keysyms of `keycode`, or EMBED_NULL where the server has no such keycode
-static const embed_u32 *x11_keycode_syms(const X11Wire *wire, unsigned int keycode)
+// the keysyms of `keycode`, or EMBED_NULL where the keyboard has no such keycode
+static const embed_u32 *x11_keycode_syms(const X11Keys *keys, unsigned int keycode)
 {
-    if ((keycode < wire->min_keycode) || (keycode > wire->max_keycode))
+    if ((keycode < keys->min_keycode) || (keycode > keys->max_keycode))
     {
         return EMBED_NULL;
     }
-    return wire->keysyms + ((unsigned long long)(keycode - wire->min_keycode) * wire->keysyms_per);
+    return keys->keysyms + ((unsigned long long)(keycode - keys->min_keycode) * keys->keysyms_per);
+}
+
+void x11_keys_modifiers(X11Keys *keys, const unsigned char *map, unsigned int per_modifier)
+{
+    // Lock is Caps_Lock where a key of its row has Caps_Lock or ISO_Lock, else Shift_Lock where one has that
+    keys->lock_meaning = X11_NO_SYMBOL;
+    for (unsigned int at = per_modifier; at < (2u * per_modifier); at += 1u)
+    {
+        const embed_u32 *const syms = x11_keycode_syms(keys, map[at]);
+        for (unsigned int column = 0u; (syms != EMBED_NULL) && (column < keys->keysyms_per); column += 1u)
+        {
+            // Explicit cast reads a column below the keysyms of a keycode
+            const embed_u32 sym = x11_column(syms, keys->keysyms_per, (int)column);
+            if ((sym == X11_XK_CAPS_LOCK) || (sym == X11_XK_ISO_LOCK))
+            {
+                keys->lock_meaning = X11_XK_CAPS_LOCK;
+                break;
+            }
+            if (sym == X11_XK_SHIFT_LOCK)
+            {
+                keys->lock_meaning = X11_XK_SHIFT_LOCK;
+            }
+        }
+    }
+    // the bits of the rows of Mod1 to Mod5 that hold Mode_switch and Num_Lock
+    keys->mode_switch = 0u;
+    keys->num_lock = 0u;
+    for (unsigned int at = 3u * per_modifier; at < (8u * per_modifier); at += 1u)
+    {
+        const embed_u32 *const syms = x11_keycode_syms(keys, map[at]);
+        for (unsigned int column = 0u; (syms != EMBED_NULL) && (column < keys->keysyms_per); column += 1u)
+        {
+            // Explicit cast reads a column below the keysyms of a keycode
+            const embed_u32 sym = x11_column(syms, keys->keysyms_per, (int)column);
+            keys->mode_switch |= (sym == X11_XK_MODE_SWITCH) ? (1u << (at / per_modifier)) : 0u;
+            keys->num_lock |= (sym == X11_XK_NUM_LOCK) ? (1u << (at / per_modifier)) : 0u;
+        }
+    }
 }
 
 // The map of the keys and of the modifiers read from the server, as _XKeyInitialize and InitModMap read them. Also the
 // meanings of Lock and of the modifiers of Mode_switch and Num_Lock, as ResetModMap finds them. Returns 1, or 0
 static int x11_keys_loaded(X11Wire *wire)
 {
-    if (wire->keys_loaded)
+    X11Keys *const keys = &wire->keys;
+    if (keys->loaded)
     {
         return 1;
     }
@@ -1153,8 +1192,10 @@ static int x11_keys_loaded(X11Wire *wire)
     {
         return 0;
     }
-    wire->keysyms_per = head[1];
-    const unsigned long long words = (unsigned long long)wire->keysyms_per * count;
+    keys->min_keycode = wire->min_keycode;
+    keys->max_keycode = wire->max_keycode;
+    keys->keysyms_per = head[1];
+    const unsigned long long words = (unsigned long long)keys->keysyms_per * count;
     unsigned char word[4];
     for (unsigned long long at = 0ULL; at < words; at += 1ULL)
     {
@@ -1162,7 +1203,7 @@ static int x11_keys_loaded(X11Wire *wire)
         {
             return 0;
         }
-        wire->keysyms[at] = (embed_u32)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = word, .width = MMGR_ENDIAN_32);
+        keys->keysyms[at] = (embed_u32)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = word, .width = MMGR_ENDIAN_32);
     }
     x11_reply_done(wire);
     // the modifier map: 8 rows of `per_modifier` keycodes, Shift, Lock, Control, then Mod1 to Mod5
@@ -1177,41 +1218,8 @@ static int x11_keys_loaded(X11Wire *wire)
         return 0;
     }
     x11_reply_done(wire);
-    // Lock is Caps_Lock where a key of its row has Caps_Lock or ISO_Lock, else Shift_Lock where one has that
-    wire->lock_meaning = X11_NO_SYMBOL;
-    for (unsigned int at = per_modifier; at < (2u * per_modifier); at += 1u)
-    {
-        const embed_u32 *const syms = x11_keycode_syms(wire, map[at]);
-        for (unsigned int column = 0u; (syms != EMBED_NULL) && (column < wire->keysyms_per); column += 1u)
-        {
-            // Explicit cast reads a column below the keysyms of a keycode
-            const embed_u32 sym = x11_column(syms, wire->keysyms_per, (int)column);
-            if ((sym == X11_XK_CAPS_LOCK) || (sym == X11_XK_ISO_LOCK))
-            {
-                wire->lock_meaning = X11_XK_CAPS_LOCK;
-                break;
-            }
-            if (sym == X11_XK_SHIFT_LOCK)
-            {
-                wire->lock_meaning = X11_XK_SHIFT_LOCK;
-            }
-        }
-    }
-    // the bits of the rows of Mod1 to Mod5 that hold Mode_switch and Num_Lock
-    wire->mode_switch = 0u;
-    wire->num_lock = 0u;
-    for (unsigned int at = 3u * per_modifier; at < (8u * per_modifier); at += 1u)
-    {
-        const embed_u32 *const syms = x11_keycode_syms(wire, map[at]);
-        for (unsigned int column = 0u; (syms != EMBED_NULL) && (column < wire->keysyms_per); column += 1u)
-        {
-            // Explicit cast reads a column below the keysyms of a keycode
-            const embed_u32 sym = x11_column(syms, wire->keysyms_per, (int)column);
-            wire->mode_switch |= (sym == X11_XK_MODE_SWITCH) ? (1u << (at / per_modifier)) : 0u;
-            wire->num_lock |= (sym == X11_XK_NUM_LOCK) ? (1u << (at / per_modifier)) : 0u;
-        }
-    }
-    wire->keys_loaded = 1;
+    x11_keys_modifiers(keys, map, per_modifier);
+    keys->loaded = 1;
     return 1;
 }
 
@@ -1222,19 +1230,19 @@ EMBED_INLINE int x11_keypad(embed_u32 sym)
 }
 
 // The keysym of `keycode` with the modifiers `state`, as _XTranslateKey picks it
-static embed_u32 x11_key_translated(const X11Wire *wire, unsigned int keycode, unsigned int state)
+static embed_u32 x11_key_translated(const X11Keys *keys, unsigned int keycode, unsigned int state)
 {
-    const embed_u32 *syms = x11_keycode_syms(wire, keycode);
-    if ((syms == EMBED_NULL) || (wire->keysyms_per == 0u))
+    const embed_u32 *syms = x11_keycode_syms(keys, keycode);
+    if ((syms == EMBED_NULL) || (keys->keysyms_per == 0u))
     {
         return X11_NO_SYMBOL;
     }
-    unsigned int per = wire->keysyms_per;
+    unsigned int per = keys->keysyms_per;
     while ((per > 2u) && (syms[per - 1u] == X11_NO_SYMBOL))
     {
         per -= 1u;
     }
-    if ((per > 2u) && (state & wire->mode_switch))
+    if ((per > 2u) && (state & keys->mode_switch))
     {
         syms += 2;
         per -= 2u;
@@ -1242,13 +1250,13 @@ static embed_u32 x11_key_translated(const X11Wire *wire, unsigned int keycode, u
     embed_u32 lower = 0u;
     embed_u32 upper = 0u;
     embed_u32 sym = X11_NO_SYMBOL;
-    if ((state & wire->num_lock) && (per > 1u) && x11_keypad(syms[1]))
+    if ((state & keys->num_lock) && (per > 1u) && x11_keypad(syms[1]))
     {
-        sym = ((state & X11_SHIFT_MASK) || ((state & X11_LOCK_MASK) && (wire->lock_meaning == X11_XK_SHIFT_LOCK)))
+        sym = ((state & X11_SHIFT_MASK) || ((state & X11_LOCK_MASK) && (keys->lock_meaning == X11_XK_SHIFT_LOCK)))
                   ? syms[0]
                   : syms[1];
     }
-    else if (!(state & X11_SHIFT_MASK) && (!(state & X11_LOCK_MASK) || (wire->lock_meaning == X11_NO_SYMBOL)))
+    else if (!(state & X11_SHIFT_MASK) && (!(state & X11_LOCK_MASK) || (keys->lock_meaning == X11_NO_SYMBOL)))
     {
         if ((per == 1u) || (syms[1] == X11_NO_SYMBOL))
         {
@@ -1259,7 +1267,7 @@ static embed_u32 x11_key_translated(const X11Wire *wire, unsigned int keycode, u
             sym = syms[0];
         }
     }
-    else if (!(state & X11_LOCK_MASK) || (wire->lock_meaning != X11_XK_CAPS_LOCK))
+    else if (!(state & X11_LOCK_MASK) || (keys->lock_meaning != X11_XK_CAPS_LOCK))
     {
         if ((per == 1u) || (syms[1] == X11_NO_SYMBOL))
         {
@@ -1284,10 +1292,10 @@ static embed_u32 x11_key_translated(const X11Wire *wire, unsigned int keycode, u
     return (sym == X11_XK_VOID_SYMBOL) ? X11_NO_SYMBOL : sym;
 }
 
-unsigned int x11_key_lookup(X11Wire *wire, unsigned int keycode, unsigned int state, embed_u32 *keysym, char *text,
-                            unsigned int capacity)
+unsigned int x11_keys_lookup(const X11Keys *keys, unsigned int keycode, unsigned int state, embed_u32 *keysym,
+                             char *text, unsigned int capacity)
 {
-    *keysym = x11_keys_loaded(wire) ? x11_key_translated(wire, keycode, state) : X11_NO_SYMBOL;
+    *keysym = keys->loaded ? x11_key_translated(keys, keycode, state) : X11_NO_SYMBOL;
     const embed_u32 sym = *keysym;
     // the text of the keysym in Latin-1, as _XTranslateKeySym writes it with no keysym rebound
     const embed_u32 high = sym >> 8u;
@@ -1332,6 +1340,13 @@ unsigned int x11_key_lookup(X11Wire *wire, unsigned int keycode, unsigned int st
     // Explicit cast writes the byte of the text
     text[0] = (char)one;
     return 1u;
+}
+
+unsigned int x11_key_lookup(X11Wire *wire, unsigned int keycode, unsigned int state, embed_u32 *keysym, char *text,
+                            unsigned int capacity)
+{
+    (void)x11_keys_loaded(wire);
+    return x11_keys_lookup(&wire->keys, keycode, state, keysym, text, capacity);
 }
 
 #endif
