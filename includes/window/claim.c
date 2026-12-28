@@ -449,16 +449,19 @@ EMBED_INLINE void autohide_reveal(const ClaimCtx *args)
     args->claim->waiting = AUTOHIDE_NONE;
     args->claim->pending_show_deadline_ms = 0ULL;
     const unsigned int displayed = args->claim->displayed;
-    if ((args->zone != AUTOHIDE_NONE) && (displayed != AUTOHIDE_NONE) && (args->zone != displayed) &&
-        !EMBED_CALL(autohide_together, ClaimCtx, .one = args->zone, .other = displayed))
+    // a foot that the claim keeps out comes where the claim shows no part
+    const int kept = args->claim->foot_kept && args->claim->autohidden && !args->claim->left_alone;
+    const unsigned int zone = (kept && (args->zone == AUTOHIDE_NONE)) ? AUTOHIDE_BOTTOM : args->zone;
+    if ((zone != AUTOHIDE_NONE) && (displayed != AUTOHIDE_NONE) && (zone != displayed) &&
+        !EMBED_CALL(autohide_together, ClaimCtx, .one = zone, .other = displayed))
     {
         EMBED_CALL(autohide_show, ClaimCtx, .claim = args->claim, .zone = AUTOHIDE_NONE, .time_ms = now_ms);
-        args->claim->waiting = args->zone;
+        args->claim->waiting = zone;
         // the part displayed goes over a slide, or at once with less motion asked for
         args->claim->pending_show_deadline_ms = now_ms + (args->claim->still ? 1ULL : AUTOHIDE_ANIMATION_MS);
         return;
     }
-    autohide_show(args);
+    EMBED_CALL(autohide_show, ClaimCtx, .claim = args->claim, .zone = zone, .time_ms = now_ms);
 }
 
 void autohide_set(const AutohideOnCfg *args)
@@ -488,7 +491,38 @@ void autohide_set(const AutohideOnCfg *args)
         EMBED_CALL(autohide_reveal, ClaimCtx, .claim = args->claim, .zone = AUTOHIDE_NONE, .time_ms = args->now_ms);
         return;
     }
+    if (args->claim->foot_kept && !left_alone && (args->claim->displayed == AUTOHIDE_NONE))
+    {
+        EMBED_CALL(autohide_reveal, ClaimCtx, .claim = args->claim, .zone = AUTOHIDE_NONE, .time_ms = args->now_ms);
+        return;
+    }
     EMBED_CALL(autohide_targets, ClaimCtx, .claim = args->claim, .time_ms = args->now_ms);
+}
+
+int autohide_foot_keep(const AutohideOnCfg *args)
+{
+    Autohide *const claim = args->claim;
+    if (args->on == claim->foot_kept)
+    {
+        return 0;
+    }
+    claim->foot_kept = args->on;
+    if (!claim->autohidden || claim->left_alone)
+    {
+        return 0;
+    }
+    if (args->on && (claim->displayed == AUTOHIDE_NONE) && (claim->waiting == AUTOHIDE_NONE))
+    {
+        EMBED_CALL(autohide_reveal, ClaimCtx, .claim = claim, .zone = AUTOHIDE_NONE, .time_ms = args->now_ms);
+        return 1;
+    }
+    // the foot let go lingers as after a pointer that leaves it. It stays for a pointer that is on it
+    if (!args->on && (claim->displayed == AUTOHIDE_BOTTOM) && (claim->zone_now != AUTOHIDE_BOTTOM) &&
+        !claim->over_parts)
+    {
+        claim->hide_deadline_ms = args->now_ms + AUTOHIDE_HIDE_DELAY_MS;
+    }
+    return 0;
 }
 
 unsigned int autohide_zone(const AutohideWidthCfg *args)

@@ -101,13 +101,16 @@ typedef struct
 // claim sent a slide to a new place, which tells when the stages from them are out of date.
 //
 // A claim of the strip alone takes only the side_menu's column. Only a rest at the left edge brings a part, the strip.
-// Its own slide runs while any claim holds, and the other slide only while the whole claim holds
+// Its own slide runs while any claim holds, and the other slide only while the whole claim holds.
+//
+// `foot_kept` is 1 while the program keeps the foot out, for a message on it
 typedef struct
 {
     int still;
     unsigned int sent;
     int autohidden;
     int left_alone;
+    int foot_kept;
     Slide claim_left;
     unsigned int displayed;
     unsigned int waiting;
@@ -175,6 +178,10 @@ void autohide_still(const AutohideStillCfg *args);
 // The claim made or let go: let go, every part goes back. A claim of the strip alone takes back a part of another
 // edge that shows
 void autohide_set(const AutohideOnCfg *args);
+// The foot kept out while `on` is 1, for a message on it that the user has not asked for. The foot comes where no other
+// part shows, and a part that the pointer brings takes its place for that time. Let go, the foot lingers and hides. A
+// window with no claim, or with one of the strip alone, has no part to bring. The call gives 1 where the foot comes
+int autohide_foot_keep(const AutohideOnCfg *args);
 // the edge whose band holds the pointer at x, y, for a window `width` by `height` at `scale`. Its controls are
 // `controls_width` wide. The edge is the corner of the controls, the head, the foot, the left, the right, or none
 unsigned int autohide_zone(const AutohideWidthCfg *args);
@@ -350,10 +357,12 @@ EMBED_TABLE_STORAGE AutohideStillNs autohide_still_table EMBED_UNUSED = {
 typedef struct
 {
     void (*set)(const AutohideOnCfg *args);
+    int (*foot_keep)(const AutohideOnCfg *args);
 } AutohideOnNs;
-EMBED_TABLE_LAYOUT(AutohideOnNs, set);
+EMBED_TABLE_LAYOUT(AutohideOnNs, set, foot_keep);
 EMBED_TABLE_STORAGE AutohideOnNs autohide_on EMBED_UNUSED = {
     .set = autohide_set,
+    .foot_keep = autohide_foot_keep,
 };
 
 typedef struct
