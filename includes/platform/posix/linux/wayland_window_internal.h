@@ -176,6 +176,8 @@
 #define SYSTEM_CORNER_MAX 64u
 // the outputs that the connection keeps at most
 #define WAYLAND_OUTPUTS 16u
+// the programs that paste a copy of this one at once
+#define WAYLAND_SERVED 8u
 // the buffers that a window's pool holds beside its frame
 #define WAYLAND_BUFFERS 3u
 // the scale of fractional-scale-v1, whose unit is a 120th
@@ -344,6 +346,9 @@ struct WaylandDisplay
     WaylandId icons;
     WaylandId dialogs;
     WaylandId outputs_described;
+    // the clipboard's manager, and its device on the seat, 0 where the compositor has none (wayland_clipboard.c)
+    WaylandId data_devices;
+    WaylandId data_device;
     unsigned int compositor_version;
     unsigned int seat_version;
     WaylandOutput outputs[WAYLAND_OUTPUTS];
@@ -355,6 +360,8 @@ struct WaylandDisplay
     WaylandSystem *keyboard_focus;
     embed_u32 enter_serial;
     embed_u32 press_serial;
+    // the serial of the last input of any sort, which a copy gives the compositor
+    embed_u32 input_serial;
     // the pointer's place in the window's pixels, and the scroll of the frame not yet given
     int pointer_x;
     int pointer_y;
@@ -416,6 +423,7 @@ typedef struct
 long long wayland_now_ms(void);
 WaylandId wayland_made(WaylandWire *wire, WaylandId object, unsigned int opcode);
 void wayland_plain(WaylandWire *wire, WaylandId object, unsigned int opcode);
+int wayland_same(const char *one, const char *two);
 void wayland_events_given(WaylandDisplay *display);
 WaylandDisplay *wayland_display_take(void);
 void wayland_display_let_go(void);
@@ -445,5 +453,21 @@ void wayland_scroll_given(WaylandDisplay *display);
 void wayland_button_press(WaylandSystem *system, embed_u32 button);
 void wayland_pointer_parts_made(WaylandSystem *system);
 void wayland_pointer_parts_lost(WaylandSystem *system);
+
+// ---- wayland_clipboard.c: the clipboard ----
+
+// the device of the clipboard made on the seat, and the clipboard of the program given to it. Nothing where the
+// compositor has no manager of it
+void wayland_clipboard_open(WaylandDisplay *display);
+// the clipboard of the program taken off the window, with every copy and paste let go
+void wayland_clipboard_close(void);
+// what the other threads copied and asked for since the last turn, told to the compositor
+void wayland_clipboard_turn(WaylandDisplay *display);
+// one event of the clipboard's objects: 1, or 0 where the event is of another object
+int wayland_clipboard_event(WaylandDisplay *display, WaylandEvent *event);
+// the pipes of the programs that paste, WAYLAND_SERVED at most, for the wait of the loop: their count
+unsigned int wayland_clipboard_waits(KernelWait *waits);
+// the pipes of that wait that have room, written to
+void wayland_clipboard_ready(const KernelWait *waits, unsigned int count);
 
 #endif

@@ -32,6 +32,7 @@ window_body_of() {
         *)
             WINDOW_BODY=("$platform/posix/linux"/{linux_system,wayland_window,wayland_wire,wayland_keymap}.c
                          "$platform/posix/linux"/{wayland_present,wayland_input,wayland_pointer,wayland_system}.c
+                         "$platform/posix/linux/wayland_clipboard.c"
                          "$platform/posix/linux"/{x11_window,x11_wire,x11_wire_requests,linux_pad}.c)
             WINDOW_LIBRARIES=() ;;
     esac

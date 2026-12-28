@@ -95,7 +95,7 @@ static WaylandId wayland_bind(WaylandDisplay *display, embed_u32 name, const cha
     return made;
 }
 
-static int wayland_same(const char *one, const char *two)
+int wayland_same(const char *one, const char *two)
 {
     unsigned int at = 0u;
     while ((one[at] != '\0') && (one[at] == two[at]))
@@ -184,6 +184,11 @@ static void wayland_global(WaylandDisplay *display, WaylandEvent *event)
     else if (wayland_same(interface, "xdg_wm_dialog_v1"))
     {
         display->dialogs = wayland_bind(display, name, interface, version, 1u);
+    }
+    else if (wayland_same(interface, "wl_data_device_manager"))
+    {
+        // version 1 has all that the selection needs
+        display->data_devices = wayland_bind(display, name, interface, version, 1u);
     }
     else if (wayland_same(interface, "zxdg_output_manager_v1"))
     {
@@ -378,7 +383,7 @@ static void wayland_keyboard_event(WaylandDisplay *display, WaylandEvent *event)
     }
     if (event->opcode == WL_KEYBOARD_ENTER)
     {
-        (void)wayland_take_u32(event);
+        display->input_serial = wayland_take_u32(event);
         const WaylandId surface = wayland_take_u32(event);
         display->keyboard_focus = EMBED_NULL;
         for (unsigned int at = 0u; at < SYSTEM_WINDOWS; at += 1u)
@@ -400,7 +405,7 @@ static void wayland_keyboard_event(WaylandDisplay *display, WaylandEvent *event)
     {
         return;
     }
-    (void)wayland_take_u32(event);
+    display->input_serial = wayland_take_u32(event);
     (void)wayland_take_u32(event);
     // the compositor's keycode is evdev's, and the keymap's is 8 more, as XKB numbers the keys
     const unsigned int keycode = wayland_take_u32(event) + 8u;
@@ -545,6 +550,7 @@ static void wayland_pointer_event(WaylandDisplay *display, WaylandEvent *event)
         (void)wayland_take_u32(event);
         const embed_u32 button = wayland_take_u32(event);
         const embed_u32 state = wayland_take_u32(event);
+        display->input_serial = serial;
         if (state != 0u)
         {
             display->press_serial = serial;
@@ -848,7 +854,7 @@ static void wayland_event(WaylandDisplay *display, WaylandEvent *event)
         wayland_keyboard_event(display, event);
         return;
     }
-    if (wayland_output_event(display, event) || wayland_buffer_event(event))
+    if (wayland_output_event(display, event) || wayland_buffer_event(event) || wayland_clipboard_event(display, event))
     {
         return;
     }
@@ -932,6 +938,7 @@ WaylandDisplay *wayland_display_take(void)
         return EMBED_NULL;
     }
     s_display_open = 1;
+    wayland_clipboard_open(&s_display);
     return &s_display;
 }
 
@@ -948,6 +955,7 @@ void wayland_display_let_go(void)
     if (s_display_open)
     {
         wayland_system_pointer_close();
+        wayland_clipboard_close();
         wayland_wire_close(s_display.wire);
         s_display.wire = EMBED_NULL;
         s_display_open = 0;

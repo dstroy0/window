@@ -141,14 +141,15 @@ static void wayland_events_taken(WaylandSystem *system)
 {
     WaylandDisplay *const display = system->display;
     wayland_events_given(display);
+    wayland_clipboard_turn(display);
     (void)wayland_wire_flush(display->wire);
 }
 
 void wayland_system_run(WaylandSystem *system)
 {
     WaylandDisplay *const display = system->display;
-    // the connection, the pipe that wakes the thread, then the descriptors of the pads
-    KernelWait waited[2u + LINUX_PADS_WAITS];
+    // the connection, the pipe that wakes the thread, the descriptors of the pads, then the programs that paste
+    KernelWait waited[2u + LINUX_PADS_WAITS + WAYLAND_SERVED];
     while (!system->closed)
     {
         wayland_events_taken(system);
@@ -160,7 +161,8 @@ void wayland_system_run(WaylandSystem *system)
         waited[0] = (KernelWait){wayland_wire_descriptor(display->wire), KERNEL_POLLIN, 0};
         waited[1] = (KernelWait){system->wake_pipe[0], KERNEL_POLLIN, 0};
         const unsigned int pads = EMBED_CALL(linux_pads_waits, LinuxPadsCfg, .waits = waited + 2);
-        const int ready = kernel_poll(waited, 2u + pads, repeat_wait);
+        const unsigned int pastes = wayland_clipboard_waits(waited + 2u + pads);
+        const int ready = kernel_poll(waited, 2u + pads + pastes, repeat_wait);
         if (ready < 0)
         {
             continue;
@@ -170,6 +172,7 @@ void wayland_system_run(WaylandSystem *system)
             continue;
         }
         EMBED_CALL(linux_pads_ready, LinuxPadsCfg, .waits_read = waited + 2, .count = pads);
+        wayland_clipboard_ready(waited + 2u + pads, pastes);
         if (waited[0].revents & KERNEL_POLLIN)
         {
             if (!wayland_wire_read(display->wire))
