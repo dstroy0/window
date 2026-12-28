@@ -1,5 +1,5 @@
 // window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
-// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
+// SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // test_window_hands.c: the cases of the sources named below.
 // Each function of the sources gets a case that shows what it does. The sources:
 // deps/window/includes/window/pointer_words.c
@@ -8,7 +8,7 @@
 // The caller here has no window. It reads the words, drives the pointer, and reads the inputs on the queue
 #include "base/system_calls/system_calls.h"
 #include "window/window_hands.h"
-#include "utils/test/src/ui/cli/unit/support/cli_unity.h"
+#include "utils/test/support/suite.h"
 
 #define WORDS(...)                                                                                                     \
     (const char *const[]){__VA_ARGS__}, (EMBED_SIZEOF(((const char *const[]){__VA_ARGS__})) / EMBED_SIZEOF(char *))

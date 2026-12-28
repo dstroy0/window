@@ -40,3 +40,26 @@ jobs:
         shell: bash
         run: |
           "$(command -v python3 || command -v python)" utils/test/names_alone.py
+
+  # the Unity suites of the repository, each linked with the library that suite_library.sh builds
+  suites:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang lld llvm cmake ninja-build ruby
+      - name: The suites
+        shell: bash
+        run: python utils/test/harness.py cli test

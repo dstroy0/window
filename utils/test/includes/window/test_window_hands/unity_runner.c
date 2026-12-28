@@ -4,6 +4,7 @@
 #include "unity.h"
 #include "base/system_calls/system_calls.h"
 #include "window/window_hands.h"
+#include "utils/test/support/suite.h"
 
 /*=======External Functions This Runner Calls=====*/
 extern void setUp(void);
@@ -98,11 +99,11 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
   }
 #endif
   UnityBegin("utils/test/includes/window/test_window_hands/test_window_hands.c");
-  run_test(test_a_click_goes_down_and_up_where_the_pointer_is, "test_a_click_goes_down_and_up_where_the_pointer_is", 52);
-  run_test(test_a_drag_goes_through_each_place, "test_a_drag_goes_through_each_place", 63);
-  run_test(test_a_glide_ends_at_its_control, "test_a_glide_ends_at_its_control", 73);
-  run_test(test_the_words_of_no_pointer_are_refused, "test_the_words_of_no_pointer_are_refused", 88);
-  run_test(test_a_hand_that_goes_off_is_free, "test_a_hand_that_goes_off_is_free", 103);
+  run_test(test_a_click_goes_down_and_up_where_the_pointer_is, "test_a_click_goes_down_and_up_where_the_pointer_is", 54);
+  run_test(test_a_drag_goes_through_each_place, "test_a_drag_goes_through_each_place", 65);
+  run_test(test_a_glide_ends_at_its_control, "test_a_glide_ends_at_its_control", 75);
+  run_test(test_the_words_of_no_pointer_are_refused, "test_the_words_of_no_pointer_are_refused", 90);
+  run_test(test_a_hand_that_goes_off_is_free, "test_a_hand_that_goes_off_is_free", 105);
 
   return UNITY_END();
 }
