@@ -1,5 +1,5 @@
 # window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
-# SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
+# SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 # The compilation database that clangd reads, at build/compile_commands.json. The .clangd file at the root of the
 # repository points clangd at it. The engine, its sims and its tests build through nvcc. clangd cannot read the
 # command lines of nvcc. Thus this script gives each source as clang parses it.
@@ -9,7 +9,7 @@
 #
 # Each folder of the trees below that holds a header is on the include path. This path holds more than run.sh and
 # CMakeLists.txt name. For a source of an example, the folders of the example come first. For a source in a version
-# folder of an example, such as v2, the folders of that version come before them. Each program of ui, such as ui/cli,
+# folder of an example, such as v2, the folders of that version come before them. Each program of ui
 # is a scope of its own in the same way.
 #
 # Two headers of one program can have one name where each include of that name finds its header from its own folder.
@@ -35,6 +35,7 @@ sys.path.insert(0, ROOT)
 
 from utils.tools import toolchain_where  # noqa: E402
 TREES = ("src", "includes", "deps", os.path.join("utils", "test"), os.path.join("utils", "bench"), "examples", "ui", "evidence")
+DEP_TREES = ("include", "includes", "src")
 SKIPPED = {"python", "build", "node_modules", ".git"}
 INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', re.MULTILINE)
 OUT = os.path.join(ROOT, "build", "compile_commands.json")
@@ -56,6 +57,9 @@ def sources():
     for tree in TREES:
         for top, directories, files in os.walk(os.path.join(ROOT, tree)):
             directories[:] = sorted(name for name in directories if name not in SKIPPED)
+            # a dep gives its sources alone. Its tests, its examples and its own deps are for its own builds
+            if os.path.dirname(top) == os.path.join(ROOT, "deps"):
+                directories[:] = [name for name in directories if name in DEP_TREES]
             for name in sorted(files):
                 if name.endswith((".c", ".cu", ".cpp", ".h")):
                     found.append(slashed(os.path.join(top, name)))
@@ -102,7 +106,7 @@ VERSION_FOLDER = re.compile(r"^v[0-9]+$")
 # examples/miner/v2. For every other tree, the program is "".
 def scope_of(path):
     parts = os.path.relpath(path, ROOT).replace("\\", "/").split("/")
-    # each program of ui, such as ui/cli or ui/gui, is a scope: two programs can each have a header of one name
+    # each program of ui is a scope: two programs can each have a header of one name
     if (len(parts) > 2) and (parts[0] == "ui"):
         return "/".join(parts[:2])
     if (len(parts) <= 2) or (parts[0] != "examples"):

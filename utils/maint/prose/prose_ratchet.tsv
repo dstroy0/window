@@ -2,7 +2,6 @@
 # A count may fall and never rise. The hook stops a commit that raises one, and a commit that
 # lowers one writes the lower number here. Regenerate by hand with --ratchet-write only when a
 # file moves, since a moved file starts again at zero under its new name.
-
 .githooks/pre-commit	38
 .github/workflows/codeql.yml	2
 .github/workflows/docs.yml	4
@@ -11,7 +10,7 @@ docs/javascript/mathjax.js	1
 docs/javascript/window.js	25
 docs/stylesheets/window.css	32
 repotools.toml	3
-sonar-project.properties	7
+sonar-project.properties	5
 utils/maint/claims/claim_check.py	28
 utils/maint/engine/build_engine.ps1	20
 utils/maint/engine/build_gpu_raster.ps1	12

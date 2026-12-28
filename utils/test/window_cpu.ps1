@@ -2,7 +2,7 @@ param([int]$Minutes = 2, [int]$Step = 5, [int]$Spike = 150, [string]$Log = "buil
 # Watch the window's processor time. Each step writes the time the window used and its busiest threads to the log.
 # On a step past the spike, the script also writes a stack of the busiest thread, and the thread runs on. The window
 # is the process named, or the first tab process if none is named.
-. (Join-Path $PSScriptRoot "..\..\ui\cli\toolchain_where.ps1")
+. (Join-Path $PSScriptRoot "..\..\utils\tools\toolchain_where.ps1")
 $cdb = Get-ToolchainPath cdb
 if ($ProcessId -ne 0) { $p = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue }
 else { $p = Get-Process tab -ErrorAction SilentlyContinue | Select-Object -First 1 }
