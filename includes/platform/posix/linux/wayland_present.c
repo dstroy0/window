@@ -51,6 +51,11 @@ void wayland_extent_read(const WaylandDisplay *display, WaylandExtent *extent)
         extent->height =
             ((bottom > 0) && ((unsigned int)bottom > extent->height)) ? (unsigned int)bottom : extent->height;
         extent->scale = (scale > extent->scale) ? scale : extent->scale;
+        // rounded up, as wayland_system_display_max rounds the most pixels of a raster
+        const unsigned int pixel_width = ((area.width * scale) + WAYLAND_SCALE_UNIT - 1u) / WAYLAND_SCALE_UNIT;
+        const unsigned int pixel_height = ((area.height * scale) + WAYLAND_SCALE_UNIT - 1u) / WAYLAND_SCALE_UNIT;
+        extent->pixel_width = (pixel_width > extent->pixel_width) ? pixel_width : extent->pixel_width;
+        extent->pixel_height = (pixel_height > extent->pixel_height) ? pixel_height : extent->pixel_height;
     }
 }
 
@@ -527,9 +532,28 @@ static unsigned int wayland_frame_ms(const WaylandSystem *system)
     return FRAME_MS;
 }
 
+// The size in units of a floating window made to fit the pixels of the largest output at the window's scale. The view's
+// rasters hold no more pixels, and the view draws no frame at a larger size. The open fits the size to the output in
+// units alone, before the scale comes. GNOME gives the size of an output in pixels there, and thus the open lets
+// twice the output through at a scale of 2
+static void wayland_units_fit(WaylandSystem *system)
+{
+    if (system->maximized || (system->tiled != 0))
+    {
+        return;
+    }
+    WaylandExtent extent;
+    wayland_extent_read(system->display, &extent);
+    const unsigned int width = (extent.pixel_width * WAYLAND_SCALE_UNIT) / system->scale;
+    const unsigned int height = (extent.pixel_height * WAYLAND_SCALE_UNIT) / system->scale;
+    system->logical_width = ((width > 0u) && (system->logical_width > width)) ? width : system->logical_width;
+    system->logical_height = ((height > 0u) && (system->logical_height > height)) ? height : system->logical_height;
+}
+
 // the window's size in pixels taken from its size in units and its scale, and given to the view where it changed
 void wayland_sized(WaylandSystem *system, int forced)
 {
+    wayland_units_fit(system);
     const unsigned int width =
         ((system->logical_width * system->scale) + (WAYLAND_SCALE_UNIT / 2u)) / WAYLAND_SCALE_UNIT;
     const unsigned int height =

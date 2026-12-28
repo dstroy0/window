@@ -408,7 +408,7 @@ typedef struct
 } SystemWaylandCtx;
 
 // The outputs in the compositor's units: the largest's sides, and the extent of all of them from the top left of the
-// compositor's space. Last, the largest scale among them in 120ths
+// compositor's space. Then the largest scale among them in 120ths, and the largest sides in pixels
 typedef struct
 {
     unsigned int largest_width;
@@ -416,6 +416,8 @@ typedef struct
     unsigned int width;
     unsigned int height;
     unsigned int scale;
+    unsigned int pixel_width;
+    unsigned int pixel_height;
 } WaylandExtent;
 
 // ---- wayland_window.c: the records, the connection and its events ----
