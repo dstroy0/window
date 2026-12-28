@@ -27,6 +27,11 @@ int x11_wire_descriptor(const X11Wire *wire)
     return wire->descriptor;
 }
 
+int x11_wire_broken(const X11Wire *wire)
+{
+    return wire->broken;
+}
+
 X11Id x11_wire_id(X11Wire *wire)
 {
     // the first id is the base, and each next one steps by the lowest bit of the mask, as xcb_generate_id steps.

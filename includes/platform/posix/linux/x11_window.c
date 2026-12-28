@@ -1429,7 +1429,9 @@ void x11_system_run(X11System *system)
     while (!system->closed)
     {
         EMBED_CALL(system_events_taken, SystemX11Ctx, .system = system);
-        if (system->closed)
+        // A server gone leaves its descriptor readable at its end, and a broken wire reads no further bytes. The wait
+        // would then return at once on each pass. The loop ends instead, as the Wayland body's does
+        if (system->closed || x11_wire_broken(system->display))
         {
             break;
         }

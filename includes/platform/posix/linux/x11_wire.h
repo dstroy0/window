@@ -281,6 +281,9 @@ const X11Screen *x11_wire_screen(const X11Wire *wire);
 // the descriptor of the connection, for a wait beside other descriptors
 int x11_wire_descriptor(const X11Wire *wire);
 
+// 1 once the server closed the connection or the socket failed, after which the connection sends and reads nothing
+int x11_wire_broken(const X11Wire *wire);
+
 // the requests in the buffer sent: 1, or 0 where the connection broke
 int x11_wire_flush(X11Wire *wire);
 
