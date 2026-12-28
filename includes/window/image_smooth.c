@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // image_smooth.c: an image drawn into its place with Smoothing (image.h). A row of the source goes across to the width
 // of the place once. Each line of the place then mixes the finished rows, two for a linear mix and four for a cubic.

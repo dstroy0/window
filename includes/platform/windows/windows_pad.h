@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // windows_pad.h: the pads of Windows, which the body of the window calls on its thread (windows_pad.c). A pad of the
 // HID comes as raw input. An XInput pad comes from a read of XInput at each beat of a timer of the window

@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // compositor_kept.c: the light of a lamp over a tile, kept from one compose to the next. A retained layer keeps the
 // pixels of its tiles, and a lamp keeps its light in the same way. A place for each lamp of a tile names a light tile

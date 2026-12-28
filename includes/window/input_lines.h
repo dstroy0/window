@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // input_lines.h: inputs as lines of a text, `key <name>` or `text <bytes>` (input_lines.c). The bytes of a line have a
 // backslash before each backslash, and `\n` for each line break. A macro is a text of such lines

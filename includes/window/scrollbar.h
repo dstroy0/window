@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // scrollbar.h: the scrollbar that each part that scrolls draws along its side or its foot, as the stylesheet draws
 // one. It has an arrow at each end, a clear track between them, and the thumb in the third text color with round ends.

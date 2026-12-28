@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // compositor_capsule.c: the line with round ends, as the round pen draws one. The share of a pixel is the distance
 // from its middle to the edge of the capsule, from 0 to 1. Thus the edge is smooth at each place in 16.16.

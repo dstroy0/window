@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // bar_mark.h: the mark of a program at the head of the bar. It is one icon of the program in one color. It moves with
 // the claim, and it shrinks toward its own top left where the bar and the side menu are both away (bar_mark.c)

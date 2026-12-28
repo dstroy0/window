@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // gamepad.c: the mappings of pads and the fold of a raw state to the standard pad (gamepad.h). A line of a mapping
 // goes field by field, each found by a jump to its comma. The names of the fields are a table in the order of their

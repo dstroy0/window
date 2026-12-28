@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // base.c: the frame's base composed through the map. The map is a list of rectangles, each of one layer. A later
 // rectangle goes over an earlier one. The top and bottom edges of the rectangles cut the rows into bands. In a band,

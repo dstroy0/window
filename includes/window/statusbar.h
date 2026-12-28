@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // statusbar.h: the status bar across the foot, tinted with the ink. At its left go the crumbs of the shown file, its
 // folders then the file. After them goes the shown notice, its first line cut short with an ellipsis past half the

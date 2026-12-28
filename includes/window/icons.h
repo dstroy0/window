@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // icons.h: the draw of icons. The program gives its icons as it starts, and the library has none of its own. An icon
 // is a path on a square of sixteen units or on a box of its own. Its line has round ends and joins, and its filled

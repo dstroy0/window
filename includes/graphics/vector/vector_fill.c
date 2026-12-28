@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // vector_fill.c: the cover of an outline and of the round pen. A pixel has 4 rows of 4 samples. The lines of the
 // contours go in order of their tops once, and the last point of a contour joins its first. Each row of samples finds

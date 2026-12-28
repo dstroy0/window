@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // pointer_words.h: the words of a command that drives a pointer (pointer_words.c). A command has a verb with its words,
 // or a place. `--as` and a name first give the hand that it drives (window_hands.h). The caller finds the control that

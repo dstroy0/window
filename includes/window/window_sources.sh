@@ -1,4 +1,4 @@
-# orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+# window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 # SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 # window_sources.sh: sourced by the build of a program. It holds the list of the sources of window, which use base alone.
 # WINDOW_TOP is the folder that holds the includes of window, wherever the program keeps it.

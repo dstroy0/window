@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // gamepad_evdev.c: the order of a device of evdev and the read of its events (gamepad.h). The file holds no call of the
 // system: linux_pad.c reads the bits, the ranges and the events, and these calls take them as bytes. Thus a check on

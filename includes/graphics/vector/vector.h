@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // vector.h: paths in the path language of SVG, as outlines of lines. A read cuts each curve and arc of a path into
 // lines, in the units of the path. A transform moves an outline into pixels. A fill gives the cover of the pixels

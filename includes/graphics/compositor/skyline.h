@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // skyline.h: the skyline that packs boxes on a page. It is a list of segments across the page, each with the height
 // that the boxes under it reach. A box goes where it sits lowest, then furthest left. The glyph atlas of the compositor

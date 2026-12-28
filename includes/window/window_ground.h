@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // window_ground.h: the paint of a window's grounds on a thread of their own. A ground ticks on the window's thread, its
 // paint runs on the grounds' thread, and the window's thread shows the paint as it ends (window_ground.c)

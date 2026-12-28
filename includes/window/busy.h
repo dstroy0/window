@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // busy.h: the busy circle at the foot of the editor. It shows past a wait while an ask of the CLI has no answer, or
 // while work that the CLI reports on runs. It is a fuse bent into the ring of the regular busy indicator, with the fire

@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // macos_pad.c: the pads of macOS (macos_pad.h). An IOHIDManager matches the joysticks, the game pads and the
 // controllers of many axes of page 1. Its calls come on the main run loop, which the window's thread runs. A device's

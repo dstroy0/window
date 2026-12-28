@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // path_icon.c: the draw of an icon of one path. The path goes into an outline of lines, and a transform moves the
 // outline into the pixels of the square. A fill gives the cover of each pixel. A pixel takes the color of the path by

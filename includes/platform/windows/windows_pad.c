@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // windows_pad.c: the pads of Windows (windows_pad.h). A pad of the HID is a device of raw input of page 1, usage 4 or
 // 5. Its parsed data, which hid.dll reads, gives its controls once, at its join. Each report then gives the buttons

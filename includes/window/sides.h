@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // sides.h: the side pane comes and goes as the page's panes do. It is with no wait while the pointer is on it or on the
 // side_menu beside it. It collapses SIDES_REST_MS after the pointer leaves both, and its width goes back to the

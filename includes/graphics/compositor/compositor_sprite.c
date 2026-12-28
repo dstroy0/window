@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // compositor_sprite.c: the rectangle of an image through a matrix of 2 by 2, thus with a scale, a mirror and a turn.
 // The record keeps the inverse of the matrix, the way back from a pixel to its texel. Each pixel of the box goes back

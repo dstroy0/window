@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // x11_window.c: the window on X11, through the client of x11_wire.c, with no Xlib. The Motif hints take the window's
 // decorations off. The window manager moves and resizes it through _NET_WM_MOVERESIZE when the pointer presses on the

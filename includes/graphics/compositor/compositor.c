@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // compositor.c: the block of the compositor, its surfaces and layers, the commands that they record and the tiles that
 // they mark. Also the compose that makes the dirty tiles, bottom layer to top. The blend puts a pixel multiplied by its
