@@ -257,14 +257,14 @@ static void wayland_clipboard_clear(void)
     wayland_own_changed(EMBED_NULL);
 }
 
-// The bytes that come through `descriptor` written into the line, to the pipe's end. 1 where the other program ended
+// The bytes that come through `descriptor` given to the read `to`, to the pipe's end. 1 where the other program ended
 // it, or 0 where it gave no byte for the length of the wait. A line that is full ends the read too, and its caller
 // sees that on the line
-static int wayland_paste_read(int descriptor, VerbaLinea *out)
+static int wayland_paste_read(int descriptor, const ClipboardWindowCtx *to)
 {
     char piece[WAYLAND_PASTE_PIECE];
     long long until = wayland_now_ms() + WAYLAND_PASTE_WAIT;
-    while (mmgr_line_ok(out))
+    while ((to->each != EMBED_NULL) || mmgr_line_ok(to->out))
     {
         const long long left = until - wayland_now_ms();
         KernelWait waited = {descriptor, KERNEL_POLLIN, 0};
@@ -282,7 +282,10 @@ static int wayland_paste_read(int descriptor, VerbaLinea *out)
         if (got > 0)
         {
             // Explicit cast takes the count of the bytes read, which is positive
-            (void)mmgr_line_put_n(out, piece, (embed_word)got);
+            if (!clipboard_window_given(to, piece, (embed_word)got))
+            {
+                return 0;
+            }
             until = wayland_now_ms() + WAYLAND_PASTE_WAIT;
         }
         else if (kernel_error_last() != KERNEL_EINTR)
@@ -293,8 +296,8 @@ static int wayland_paste_read(int descriptor, VerbaLinea *out)
     return 1;
 }
 
-// the content of the other program's selection as `type`, asked of the window's thread and read into the line
-static int wayland_paste_asked(unsigned int type, VerbaLinea *out)
+// the content of the other program's selection as `type`, asked of the window's thread and given to the read `to`
+static int wayland_paste_asked(unsigned int type, const ClipboardWindowCtx *to)
 {
     int ends[2];
     if (kernel_pipe2(ends, KERNEL_O_CLOEXEC) != 0)
@@ -331,7 +334,7 @@ static int wayland_paste_asked(unsigned int type, VerbaLinea *out)
     {
         wayland_clipboard_woken();
     }
-    const int read = wayland_paste_read(ends[0], out);
+    const int read = wayland_paste_read(ends[0], to);
     // an ask that the window's thread did not take in the time goes back, with its end of the pipe
     wayland_clipboard_locked();
     const int untaken = ask->waits && (ask->number == number);
@@ -358,19 +361,16 @@ static int wayland_clipboard_read(const ClipboardWindowCtx *args)
     if (own != EMBED_NULL)
     {
         // the program's own copy needs no round trip
-        const int has = own->has[args->form];
-        if (has)
-        {
-            (void)mmgr_line_put_n(args->out, wayland_copied_bytes(own, args->form), own->size[args->form]);
-        }
+        const int read = own->has[args->form] &&
+                         clipboard_window_given(args, wayland_copied_bytes(own, args->form), own->size[args->form]);
         wayland_copied_let_go(own);
-        return has;
+        return read;
     }
     for (unsigned int type = 0u; type < WAYLAND_TYPES; type += 1u)
     {
         if ((s_types[type].form == args->form) && ((types & (1u << type)) != 0u))
         {
-            return wayland_paste_asked(type, args->out);
+            return wayland_paste_asked(type, args);
         }
     }
     return 0;
