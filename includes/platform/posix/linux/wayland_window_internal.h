@@ -312,6 +312,10 @@ struct WaylandSystem
     int closed;
     int displayed;
     int raw;
+    // what the window asks for, raw motion and a locked pointer. The parts go with the seat's pointer, and these bring
+    // them back when the seat takes a pointer again
+    int raw_wished;
+    int lock_wished;
     // the pipe that wakes the thread
     int wake_pipe[2];
     // the motion of the raw mouse not yet given, in 256ths of a count
@@ -435,5 +439,7 @@ void wayland_key_release(const SystemWaylandCtx *args);
 int wayland_repeat_due(WaylandDisplay *display);
 void wayland_scroll_given(WaylandDisplay *display);
 void wayland_button_press(WaylandSystem *system, embed_u32 button);
+void wayland_pointer_parts_made(WaylandSystem *system);
+void wayland_pointer_parts_lost(WaylandSystem *system);
 
 #endif

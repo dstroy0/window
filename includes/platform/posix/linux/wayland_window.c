@@ -443,6 +443,16 @@ static WaylandSystem *wayland_system_of(WaylandId surface)
     return EMBED_NULL;
 }
 
+// the pointer's place given to the window as a move
+static void wayland_pointer_given(const WaylandDisplay *display, WaylandSystem *system)
+{
+    EMBED_CALL(system->events->input, EachInputCfg, .context = system->context,
+               .input = &(Input){.type = INPUT_MOVED,
+                                 .x = display->pointer_x,
+                                 .y = display->pointer_y,
+                                 .mods = wayland_mods(display->state)});
+}
+
 // one event of the pointer
 static void wayland_pointer_event(WaylandDisplay *display, WaylandEvent *event)
 {
@@ -467,6 +477,10 @@ static void wayland_pointer_event(WaylandDisplay *display, WaylandEvent *event)
         {
             display->pointer_x = wayland_pixel(display->pointer_focus, x);
             display->pointer_y = wayland_pixel(display->pointer_focus, y);
+            // The place of the enter is a move. No motion follows a pointer that comes to rest over the window. The
+            // window draws no pointer until it has a place. A locked pointer enters at the lock's place, which the
+            // window shows once the lock goes
+            wayland_pointer_given(display, display->pointer_focus);
         }
         return;
     }
@@ -521,11 +535,7 @@ static void wayland_pointer_event(WaylandDisplay *display, WaylandEvent *event)
         // the move of a locked pointer is no input: the motion of the mouse comes as raw input alone
         if (system->locked == 0u)
         {
-            EMBED_CALL(system->events->input, EachInputCfg, .context = system->context,
-                       .input = &(Input){.type = INPUT_MOVED,
-                                         .x = display->pointer_x,
-                                         .y = display->pointer_y,
-                                         .mods = wayland_mods(display->state)});
+            wayland_pointer_given(display, system);
         }
         return;
     }
@@ -582,7 +592,8 @@ static void wayland_relative_event(WaylandSystem *system, WaylandEvent *event)
     }
 }
 
-// the seat's capabilities: the pointer and the keyboard taken where the seat has them, and let go where it lost them
+// the seat's capabilities: the pointer and the keyboard taken where the seat has them, and let go where it lost them.
+// Each window's relative pointer and lock go with the pointer and come back with the next one
 static void wayland_seat_event(WaylandDisplay *display, WaylandEvent *event)
 {
     if (event->opcode != WL_SEAT_CAPABILITIES)
@@ -595,9 +606,23 @@ static void wayland_seat_event(WaylandDisplay *display, WaylandEvent *event)
     {
         display->pointer = wayland_made(wire, display->seat, WL_SEAT_GET_POINTER);
         wayland_request_end(wire);
+        for (unsigned int at = 0u; at < SYSTEM_WINDOWS; at += 1u)
+        {
+            if (s_systems[at].taken && (s_systems[at].surface != 0u))
+            {
+                wayland_pointer_parts_made(&s_systems[at]);
+            }
+        }
     }
     else if (!(capabilities & WL_SEAT_POINTER) && (display->pointer != 0u))
     {
+        for (unsigned int at = 0u; at < SYSTEM_WINDOWS; at += 1u)
+        {
+            if (s_systems[at].taken && (s_systems[at].surface != 0u))
+            {
+                wayland_pointer_parts_lost(&s_systems[at]);
+            }
+        }
         if (display->seat_version >= 3u)
         {
             wayland_plain(wire, display->pointer, WL_POINTER_RELEASE);

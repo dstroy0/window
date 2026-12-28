@@ -1032,6 +1032,9 @@ static void system_event(const SystemX11Ctx *args)
                    .displayed = 0);
         break;
     case X11_MOTION_NOTIFY:
+    // The place of an enter is a move. No motion follows a pointer that comes to rest over the window. The window draws
+    // no pointer until it has a place. An enter of every mode gives a true place
+    case X11_ENTER_NOTIFY:
         EMBED_CALL(system_motion, SystemX11Ctx, .system = args->system, .event = event);
         break;
     case X11_LEAVE_NOTIFY:
@@ -1250,9 +1253,9 @@ EMBED_INLINE void system_window_init(const SystemX11Ctx *args)
     cfg.attributes.colormap = args->system->colormap;
     // the changes of the window's properties come too, for the window manager's state of it: maximized or not
     cfg.attributes.event_mask = X11_EXPOSURE_MASK | X11_STRUCTURE_NOTIFY_MASK | X11_BUTTON_PRESS_MASK |
-                                X11_BUTTON_RELEASE_MASK | X11_POINTER_MOTION_MASK | X11_LEAVE_WINDOW_MASK |
-                                X11_KEY_PRESS_MASK | X11_KEY_RELEASE_MASK | X11_FOCUS_CHANGE_MASK |
-                                X11_PROPERTY_CHANGE_MASK;
+                                X11_BUTTON_RELEASE_MASK | X11_POINTER_MOTION_MASK | X11_ENTER_WINDOW_MASK |
+                                X11_LEAVE_WINDOW_MASK | X11_KEY_PRESS_MASK | X11_KEY_RELEASE_MASK |
+                                X11_FOCUS_CHANGE_MASK | X11_PROPERTY_CHANGE_MASK;
     x11_create_window(display, &cfg);
     // SHAPE gives the window its rounded outline. A server with no SHAPE shows the window square, with its border
     unsigned int shape_event = 0u;

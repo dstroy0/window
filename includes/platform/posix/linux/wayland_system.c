@@ -259,6 +259,43 @@ int wayland_system_refresh_wait(void)
     return 0;
 }
 
+// The relative pointer and the lock that the window asks for, made on the seat's pointer where the compositor has them.
+// Else the window has no raw input, as on an X server with no input extension
+void wayland_pointer_parts_made(WaylandSystem *system)
+{
+    WaylandDisplay *const display = system->display;
+    WaylandWire *const wire = display->wire;
+    if (system->raw_wished && (system->relative == 0u) && (display->relative != 0u) && (display->pointer != 0u))
+    {
+        system->relative = wayland_made(wire, display->relative, ZWP_RELATIVE_POINTER_MANAGER_GET_RELATIVE_POINTER);
+        wayland_put_u32(wire, display->pointer);
+        wayland_request_end(wire);
+    }
+    system->raw = system->raw_wished && (system->relative != 0u);
+    // the pointer locked where it is until the lock goes
+    if (system->lock_wished && (system->locked == 0u) && (display->constraints != 0u) && (display->pointer != 0u))
+    {
+        system->locked = wayland_made(wire, display->constraints, ZWP_POINTER_CONSTRAINTS_LOCK_POINTER);
+        wayland_put_u32(wire, system->surface);
+        wayland_put_u32(wire, display->pointer);
+        wayland_put_u32(wire, 0u);
+        wayland_put_u32(wire, ZWP_POINTER_CONSTRAINTS_PERSISTENT);
+        wayland_request_end(wire);
+    }
+}
+
+// The relative pointer and the lock let go with the seat's pointer. A relative pointer of a released wl_pointer gives
+// no motion. The lock goes too, as a second lock on the surface is a protocol error. The wishes stay
+void wayland_pointer_parts_lost(WaylandSystem *system)
+{
+    WaylandWire *const wire = system->display->wire;
+    wayland_plain(wire, system->locked, ZWP_LOCKED_POINTER_DESTROY);
+    system->locked = 0u;
+    wayland_plain(wire, system->relative, ZWP_RELATIVE_POINTER_DESTROY);
+    system->relative = 0u;
+    system->raw = 0;
+}
+
 void wayland_system_act(WaylandSystem *system, unsigned int act)
 {
     WaylandDisplay *const display = system->display;
@@ -274,39 +311,26 @@ void wayland_system_act(WaylandSystem *system, unsigned int act)
     }
     else if ((act == ACT_RAW_ON) || (act == ACT_RAW_OFF))
     {
-        // the raw motion of the mouse through zwp_relative_pointer_v1, where the compositor has it and the seat has a
-        // pointer. Else the window has no raw input, as on an X server with no input extension
-        const int on = act == ACT_RAW_ON;
-        if (on && (system->relative == 0u) && (display->relative != 0u) && (display->pointer != 0u))
-        {
-            system->relative = wayland_made(wire, display->relative, ZWP_RELATIVE_POINTER_MANAGER_GET_RELATIVE_POINTER);
-            wayland_put_u32(wire, display->pointer);
-            wayland_request_end(wire);
-        }
-        else if (!on && (system->relative != 0u))
+        // the raw motion of the mouse through zwp_relative_pointer_v1
+        system->raw_wished = act == ACT_RAW_ON;
+        if (!system->raw_wished)
         {
             wayland_plain(wire, system->relative, ZWP_RELATIVE_POINTER_DESTROY);
             system->relative = 0u;
         }
-        system->raw = on && (system->relative != 0u);
+        wayland_pointer_parts_made(system);
         system->raw_rest_x = 0;
         system->raw_rest_y = 0;
     }
     else if (act == ACT_LOCK_ON)
     {
-        // the pointer locked where it is, through zwp_pointer_constraints_v1, until the lock goes
-        if ((system->locked == 0u) && (display->constraints != 0u) && (display->pointer != 0u))
-        {
-            system->locked = wayland_made(wire, display->constraints, ZWP_POINTER_CONSTRAINTS_LOCK_POINTER);
-            wayland_put_u32(wire, system->surface);
-            wayland_put_u32(wire, display->pointer);
-            wayland_put_u32(wire, 0u);
-            wayland_put_u32(wire, ZWP_POINTER_CONSTRAINTS_PERSISTENT);
-            wayland_request_end(wire);
-        }
+        // the pointer locked through zwp_pointer_constraints_v1
+        system->lock_wished = 1;
+        wayland_pointer_parts_made(system);
     }
     else if (act == ACT_LOCK_OFF)
     {
+        system->lock_wished = 0;
         wayland_plain(wire, system->locked, ZWP_LOCKED_POINTER_DESTROY);
         system->locked = 0u;
     }

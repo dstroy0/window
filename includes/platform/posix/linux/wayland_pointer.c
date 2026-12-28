@@ -7,7 +7,8 @@
 
 // The own surface of a pointer on Wayland: a subsurface of the window, above it, with no input, whose buffer holds the
 // picture. A subsurface can lie outside its parent's bounds, and the compositor clips it to the outputs. The record
-// holds the surface and its subsurface, its viewport, its pool and buffer, the window it is on, and whether it shows
+// holds the surface and its subsurface, its viewport, its pool and buffer, and the picture's sides. It holds the window
+// it is on too, and whether it shows
 typedef struct
 {
     WaylandId surface;
@@ -15,6 +16,8 @@ typedef struct
     WaylandId viewport;
     WaylandId pool;
     WaylandId buffer;
+    unsigned int width;
+    unsigned int height;
     int memfd;
     Color *pixels;
     const WaylandSystem *parent;
@@ -164,6 +167,8 @@ void wayland_system_pointer_put(const WaylandSystem *system, const SystemPointer
         {
             pointer->pixels[at] = args->picture[at];
         }
+        pointer->width = args->width;
+        pointer->height = args->height;
         wayland_plain(wire, pointer->buffer, WL_BUFFER_DESTROY);
         pointer->buffer = wayland_made(wire, pointer->pool, WL_SHM_POOL_CREATE_BUFFER);
         wayland_put_i32(wire, 0);
@@ -181,6 +186,11 @@ void wayland_system_pointer_put(const WaylandSystem *system, const SystemPointer
             wayland_put_i32(wire, (embed_i32)((down > 0u) ? down : 1u));
             wayland_request_end(wire);
         }
+    }
+    // The hide takes the buffer off the surface, and a show with no new picture puts the last one back. The view sends
+    // a picture once, and the pool keeps its pixels
+    if ((pictured || !pointer->shown) && (pointer->buffer != 0u))
+    {
         if (wayland_request(wire, pointer->surface, WL_SURFACE_ATTACH))
         {
             wayland_put_u32(wire, pointer->buffer);
@@ -192,8 +202,9 @@ void wayland_system_pointer_put(const WaylandSystem *system, const SystemPointer
         {
             wayland_put_i32(wire, 0);
             wayland_put_i32(wire, 0);
-            wayland_put_i32(wire, (embed_i32)args->width);
-            wayland_put_i32(wire, (embed_i32)args->height);
+            // the picture's sides are at most POINTER_PIXELS_MAX
+            wayland_put_i32(wire, (embed_i32)pointer->width);
+            wayland_put_i32(wire, (embed_i32)pointer->height);
             wayland_request_end(wire);
         }
         pointer->shown = 1;
