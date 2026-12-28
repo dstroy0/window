@@ -2,48 +2,31 @@
 # window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 # SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 
-# The engine is orior's src/cu/engine, found from this file's own place. A build in orior and a project
-# that takes orior as a submodule and sources this file read the same engine. Without it the build fails here,
-# before anything compiles
-ENGINE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/src/cu/engine"
-if [ ! -f "$ENGINE/engine_config.h" ]; then
-    echo "  build failed: no engine at $ENGINE (git submodule update --init orior)"
-    exit 1
-fi
+# The top of the repository of this file, found from this file's own place
+STAMP_TOP="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 
 # The top of the repository that TOP is in, where every build goes under build/. A project that takes orior as a
 # submodule has its own top. Where git gives none, TOP itself
 BUILD_ROOT="$(git -C "$TOP" rev-parse --show-toplevel 2> /dev/null)"
 [ -n "$BUILD_ROOT" ] || BUILD_ROOT="$TOP"
 
-# The folder of a path that a build names. Paths under engine/, c/, cu/, sims/ and ../includes/ are orior's. They
-# start at its src folder, as the build of the engine reads them. Each other path is the project's
-build_path()
-{
-    case "$1" in
-        engine/*) printf '%s\n' "$ENGINE/${1#engine/}" ;;
-        c/* | cu/* | sims/* | ../includes/*) printf '%s\n' "$ENGINE/../../$1" ;;
-        *) printf '%s\n' "$TOP/$1" ;;
-    esac
-}
-
 # The compile cache (utils/maint/engine/compile_cache.py). The nvcc below compiles each source into COMPILE_CACHE_DIR
 # once for its flags. A later build links that object until the source or a file that its compile read is newer. The
-# key names the roots of this project and of the engine, and this file takes it once. COMPILE_CACHE=0 turns it off.
+# key names the roots of this project and of this file, and this file takes it once. COMPILE_CACHE=0 turns it off.
 #
 # This tree's imp finds the nvcc (utils/tools/toolchain_where.sh), and a CUDA toolchain off the PATH builds. Where imp
 # finds none, no function of that name exists, and a build's own check of nvcc finds none
-source "$ENGINE/../../../utils/tools/toolchain_where.sh"
+source "$STAMP_TOP/utils/tools/toolchain_where.sh"
 COMPILE_CACHE_NVCC="${TOOLCHAIN_NVCC:-}"
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*) COMPILE_CACHE_PYTHON="$(type -P python 2> /dev/null)" ;;
     *) COMPILE_CACHE_PYTHON="$(type -P python3 2> /dev/null)" ;;
 esac
 if [ "${COMPILE_CACHE:-1}" != 0 ] && [ -n "$COMPILE_CACHE_NVCC" ] && [ -n "$COMPILE_CACHE_PYTHON" ]; then
-    COMPILE_CACHE_SCRIPT="$ENGINE/../../../utils/maint/engine/compile_cache.py"
+    COMPILE_CACHE_SCRIPT="$STAMP_TOP/utils/maint/engine/compile_cache.py"
     export COMPILE_CACHE_DIR="${COMPILE_CACHE_DIR:-$BUILD_ROOT/build/compile_cache}"
     export COMPILE_CACHE_KEY
-    COMPILE_CACHE_KEY="$("$COMPILE_CACHE_PYTHON" "$COMPILE_CACHE_SCRIPT" key "$TOP" "$ENGINE/../../..")" || COMPILE_CACHE_KEY=""
+    COMPILE_CACHE_KEY="$("$COMPILE_CACHE_PYTHON" "$COMPILE_CACHE_SCRIPT" key "$TOP" "$STAMP_TOP")" || COMPILE_CACHE_KEY=""
     nvcc()
     {
         "$COMPILE_CACHE_PYTHON" "$COMPILE_CACHE_SCRIPT" nvcc "$COMPILE_CACHE_NVCC" "$@"
