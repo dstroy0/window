@@ -147,6 +147,7 @@
 #define XDG_DIALOG_SET_MODAL 1u
 // zxdg_output_manager_v1 and zxdg_output_v1
 #define ZXDG_OUTPUT_MANAGER_GET_XDG_OUTPUT 1u
+#define ZXDG_OUTPUT_DESTROY 0u
 #define ZXDG_OUTPUT_LOGICAL_POSITION 0u
 #define ZXDG_OUTPUT_LOGICAL_SIZE 1u
 
@@ -223,7 +224,8 @@
 #define SYSTEM_XK_DELETE 0xffffu
 
 // One output: its global's name and its id, its place, and the pixels of its current mode. Then its integer scale,
-// its rate in millihertz, and whether the window's surface is on it. Then its zxdg_output_v1 and the place and size
+// its rate in millihertz, and the windows on it, one bit for the slot of each. Each window has outputs of its own, and
+// one window's leave does not take another off. Then its zxdg_output_v1 and the place and size
 // that it gives in the compositor's units, 0 wide where none came. The integer scale of wl_output rounds a fraction up,
 // and only xdg-output tells an output's true size in units under a fractional scale
 typedef struct
@@ -236,7 +238,7 @@ typedef struct
     int height;
     int scale;
     int refresh;
-    int entered;
+    embed_u32 entered;
     WaylandId described;
     int logical_x;
     int logical_y;
@@ -262,6 +264,8 @@ typedef struct WaylandDisplay WaylandDisplay;
 struct WaylandSystem
 {
     int taken;
+    // the bit of this window's slot in each output's entered
+    embed_u32 slot_bit;
     WaylandDisplay *display;
     WaylandSystem *owner;
     WaylandSystem *owned;

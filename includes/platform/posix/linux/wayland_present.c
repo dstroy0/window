@@ -506,7 +506,7 @@ unsigned int wayland_scale_found(const WaylandSystem *system, unsigned int fract
     for (unsigned int at = 0u; at < system->display->output_count; at += 1u)
     {
         const WaylandOutput *const output = &system->display->outputs[at];
-        largest = (output->entered && (output->scale > largest)) ? output->scale : largest;
+        largest = (((output->entered & system->slot_bit) != 0u) && (output->scale > largest)) ? output->scale : largest;
     }
     // Explicit cast takes a scale that is 1 at least
     return (unsigned int)largest * WAYLAND_SCALE_UNIT;
@@ -518,7 +518,7 @@ static unsigned int wayland_frame_ms(const WaylandSystem *system)
     for (unsigned int at = 0u; at < system->display->output_count; at += 1u)
     {
         const WaylandOutput *const output = &system->display->outputs[at];
-        if (output->entered && (output->refresh > 0))
+        if (((output->entered & system->slot_bit) != 0u) && (output->refresh > 0))
         {
             // Explicit cast takes a rate above 0
             return (1000000u + ((unsigned int)output->refresh / 2u)) / (unsigned int)output->refresh;

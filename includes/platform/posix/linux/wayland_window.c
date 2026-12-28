@@ -731,9 +731,11 @@ static int wayland_window_event(WaylandSystem *system, WaylandEvent *event)
             const WaylandId output = wayland_take_u32(event);
             for (unsigned int at = 0u; at < system->display->output_count; at += 1u)
             {
-                if (system->display->outputs[at].id == output)
+                WaylandOutput *const on = &system->display->outputs[at];
+                if (on->id == output)
                 {
-                    system->display->outputs[at].entered = event->opcode == WL_SURFACE_ENTER;
+                    on->entered = (event->opcode == WL_SURFACE_ENTER) ? (on->entered | system->slot_bit)
+                                                                      : (on->entered & ~system->slot_bit);
                 }
             }
             if (system->fractional == 0u)
@@ -763,6 +765,43 @@ static int wayland_window_event(WaylandSystem *system, WaylandEvent *event)
     return event->object == system->locked;
 }
 
+// A global gone from the registry. A compositor need not send a surface's leave before its output goes, and labwc
+// sends none. Thus the removal is the leave of each window on it. Its slot goes too. The outputs after it move down
+// in their order, and the main one stays first. An output plugged in again finds a slot. wl_output of version 2 has
+// no release, but its xdg-output has one
+static void wayland_global_removed(WaylandDisplay *display, WaylandEvent *event)
+{
+    const embed_u32 name = wayland_take_u32(event);
+    for (unsigned int at = 0u; at < display->output_count; at += 1u)
+    {
+        const WaylandOutput *const output = &display->outputs[at];
+        if (output->name != name)
+        {
+            continue;
+        }
+        if ((output->described != 0u) && wayland_request(display->wire, output->described, ZXDG_OUTPUT_DESTROY))
+        {
+            wayland_request_end(display->wire);
+        }
+        const unsigned int after = display->output_count - at - 1u;
+        if (after > 0u)
+        {
+            EMBED_CALL(memor.move_down, MemoriaCfg, .dst = &display->outputs[at], .src = &display->outputs[at + 1u],
+                       .bytes = after * EMBED_SIZEOF(display->outputs[0]));
+        }
+        display->output_count -= 1u;
+        // a window that takes its scale from its outputs finds it again without the one gone
+        for (unsigned int each = 0u; each < SYSTEM_WINDOWS; each += 1u)
+        {
+            if (s_systems[each].taken && (s_systems[each].surface != 0u) && (s_systems[each].fractional == 0u))
+            {
+                wayland_rescaled(&s_systems[each], 0u);
+            }
+        }
+        return;
+    }
+}
+
 // one event of the connection given to the part that it is for
 static void wayland_event(WaylandDisplay *display, WaylandEvent *event)
 {
@@ -772,6 +811,10 @@ static void wayland_event(WaylandDisplay *display, WaylandEvent *event)
         if (event->opcode == WL_REGISTRY_GLOBAL)
         {
             wayland_global(display, event);
+        }
+        else if (event->opcode == WL_REGISTRY_GLOBAL_REMOVE)
+        {
+            wayland_global_removed(display, event);
         }
         return;
     }
@@ -937,6 +980,12 @@ WaylandSystem *wayland_record_take(void)
         {
             EMBED_CALL(memor.set, MemoriaCfg, .dst = &s_systems[at], .val = 0, .bytes = EMBED_SIZEOF(s_systems[at]));
             s_systems[at].taken = 1;
+            s_systems[at].slot_bit = 1u << at;
+            // a slot taken again starts on no output, whatever its last window was on
+            for (unsigned int out = 0u; out < s_display.output_count; out += 1u)
+            {
+                s_display.outputs[out].entered &= ~s_systems[at].slot_bit;
+            }
             s_systems[at].pool_fd = -1;
             s_systems[at].wake_pipe[0] = -1;
             s_systems[at].wake_pipe[1] = -1;
