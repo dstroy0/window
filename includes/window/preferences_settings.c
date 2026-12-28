@@ -1,7 +1,8 @@
 // window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
-// preferences_settings.c: the settings of orior's folder that each program with Preferences takes. They are the zoom,
-// the language of the messages, the opacities, less motion, the still lattice, the colors and the keys of the commands
+// preferences_settings.c: the settings of the program's folder that each program with Preferences takes. They are the
+// zoom, the language of the messages, the opacities, less motion, the still lattice, the colors and the keys of the
+// commands
 #include "program/command_line/saved_setting.h"
 #include "preferences_view_internal.h"
 

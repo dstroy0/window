@@ -1,8 +1,8 @@
 // window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // preferences_view.h: the window of Preferences of a program, over one record. The rows come from the catalog of the
-// program, its settings and its plugins (preferences_rows.c). A change saves in orior's folder (preferences_changes.c).
-// The input, the draw and the rasters are in preferences_view.c. preferences.h draws the rows.
+// program, its settings and its plugins (preferences_rows.c). A change saves in the program's folder
+// (preferences_changes.c). The input, the draw and the rasters are in preferences_view.c. preferences.h draws the rows.
 //
 // Each program holds one record. What differs between programs goes through the calls of the record.
 #ifndef WINDOW_PREFERENCES_VIEW_H
@@ -16,9 +16,10 @@
 #include "pointer.h"
 #include "preferences.h"
 
-// The keys in orior's folder of the settings that each program takes. First come the switch of less motion and the
-// still lattice, the zoom, and the locale of the messages. That is a BCP 47 tag such as de or pt-BR, or system. Then
-// come the opacities of the bar and the editor. Last come the starts of the key of a color and of the keys of a command
+// The keys in the program's folder of the settings that each program takes. First come the switch of less motion and
+// the still lattice, the zoom, and the locale of the messages. That is a BCP 47 tag such as de or pt-BR, or system.
+// Then come the opacities of the bar and the editor. Last come the starts of the key of a color and of the keys of a
+// command
 #define WINDOW_PREFERENCES_REDUCE_KEY "reduce-motion"
 #define WINDOW_PREFERENCES_LATTICE_KEY "freeze-lattice"
 #define WINDOW_PREFERENCES_ZOOM_KEY "zoom"
@@ -158,12 +159,12 @@ struct WindowPreferencesViewCfg
 int window_preferences_view_begin(const WindowPreferencesViewCfg *args);
 // the lattice let go and the rasters emptied, as the program ends
 void window_preferences_view_end(const WindowPreferencesViewCfg *args);
-// The settings `entries` of orior's folder taken over the defaults. Each goes through the call `applied` of the
+// The settings `entries` of the program's folder taken over the defaults. Each goes through the call `applied` of the
 // program. Then the rows read again
 void window_preferences_view_settings_read(const WindowPreferencesViewCfg *args);
 // The setting `key` at the text `value` taken, where it is one that each program takes. 1 where it is
 int window_preferences_view_setting_apply(const WindowPreferencesViewCfg *args);
-// the setting `key` saved as `value` in orior's folder, or taken out where `value` is EMBED_NULL
+// the setting `key` saved as `value` in the program's folder, or taken out where `value` is EMBED_NULL
 void window_preferences_view_setting_save(const WindowPreferencesViewCfg *args);
 // the zoom in percent times the scale `system_scale` of the system, as a scale
 int window_preferences_view_scale(const WindowPreferencesViewCfg *args);
@@ -179,7 +180,7 @@ void window_preferences_view_percent_read(const WindowPreferencesViewCfg *args);
 void window_preferences_view_zoom_stepped(const WindowPreferencesViewCfg *args);
 // the palette of `change` in the list of Preferences chosen
 void window_preferences_view_palette_choose(const WindowPreferencesViewCfg *args);
-// what a key or a press changed in Preferences taken and saved in orior's folder
+// what a key or a press changed in Preferences taken and saved in the program's folder
 void window_preferences_view_change(const WindowPreferencesViewCfg *args);
 // one color of a plugin's palette taken as a token of the palette that is the context
 void window_preferences_view_token_each(const PluginColorCfg *args);

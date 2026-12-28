@@ -1,9 +1,9 @@
 // window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
-// preferences_changes.c: what a key or a press changed in Preferences, taken and saved in orior's folder
+// preferences_changes.c: what a key or a press changed in Preferences, taken and saved in the program's folder
 #include "preferences_view_internal.h"
 
-// a percent saved in orior's folder as the setting `key`
+// a percent saved in the program's folder as the setting `key`
 EMBED_INLINE void preferences_percent_save(const WindowPreferencesViewCfg *args)
 {
     char text[8];
@@ -181,7 +181,7 @@ EMBED_INLINE int preferences_right_set(const WindowPreferencesViewCfg *args)
 
 // The choice row `at` moved `by` among the choices that its note holds, round past an end where `round` is on. A row of
 // a right puts its answer into the plugin's store, and its value stays where the store refuses it. The window saves any
-// other choice in orior's folder, and the program takes it
+// other choice in the program's folder, and the program takes it
 EMBED_INLINE void preferences_choice_step(const WindowPreferencesViewCfg *args)
 {
     WindowPreferenceRow *const row = &args->view->values.row[args->change->at];
@@ -238,7 +238,7 @@ EMBED_INLINE void preferences_choice_step(const WindowPreferencesViewCfg *args)
     }
 }
 
-// a row of Settings moved: the window takes what the row is at and saves it in orior's folder, by the row's type
+// a row of Settings moved: the window takes what the row is at and saves it in the program's folder, by the row's type
 EMBED_INLINE void preferences_step(const WindowPreferencesViewCfg *args)
 {
     WindowPreferencesView *const view = args->view;
@@ -332,7 +332,7 @@ EMBED_INLINE void preferences_step(const WindowPreferencesViewCfg *args)
     }
 }
 
-// the text typed for the row `at` taken as its value, saved in orior's folder, and given to the program
+// the text typed for the row `at` taken as its value, saved in the program's folder, and given to the program
 EMBED_INLINE void preferences_typed(const WindowPreferencesViewCfg *args)
 {
     WindowPreferencesView *const view = args->view;
@@ -518,7 +518,7 @@ static void preferences_colored(const WindowPreferencesViewCfg *args)
     EMBED_CALL(args->view->program->layout, WindowPreferencesViewCfg, .view = args->view, .on = 1);
 }
 
-// what a key or a press changed in Preferences taken and saved in orior's folder
+// what a key or a press changed in Preferences taken and saved in the program's folder
 void window_preferences_view_change(const WindowPreferencesViewCfg *args)
 {
     args->view->pending = 1;
