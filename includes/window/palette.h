@@ -192,7 +192,7 @@ float window_palette_reach(float lightness, float hue);
 void palette_tokens_clear(const PaletteOwnCfg *args);
 void palette_token_add(const PaletteOwnNameCfg *args);
 // The tokens of `own`, one concern, put in the colors of its scheme once each token is in. Each scheme puts them on the
-// helix of the concern (theory/luminance_ceiling/LuminanceCeiling/Helix.lean). The dark scheme reads it from its far
+// helix of the concern (LuminanceCeiling/Helix.lean of tabvla). The dark scheme reads it from its far
 // end
 void palette_tokens_place(const PaletteOwnCfg *args);
 void palette_opacity_layout(const PaletteOwnBarPercentCfg *args);

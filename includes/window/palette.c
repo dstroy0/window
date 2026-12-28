@@ -547,7 +547,7 @@ _Static_assert(ORIOR_EXACT_BITS >= PALETTE_EXACT_BITS, "the exact type holds eac
 #define PALETTE_LIGHT_HALVINGS 24u
 #define PALETTE_SHARE_HALVINGS 16u
 
-// The coefficients of Ottosson's matrices times 10^10, as theory/luminance_ceiling/LuminanceCeiling/Gamut.lean states
+// The coefficients of Ottosson's matrices times 10^10, as LuminanceCeiling/Gamut.lean of tabvla states
 // them. A root of a cone takes the lightness times 10^10, then the two axes times these
 static const OriorExactInteger s_palette_root[3][2] = {
     {PALETTE_EXACT(3963377774ULL, 1), PALETTE_EXACT(2158037573ULL, 1)},
@@ -1474,7 +1474,7 @@ Color window_palette_light(Color color)
     return palette_encoded_color(channel, &top, color);
 }
 
-// The helix of one concern, as theory/luminance_ceiling/LuminanceCeiling/Helix.lean models it. Rung `rung` of `count`
+// The helix of one concern, as LuminanceCeiling/Helix.lean of tabvla models it. Rung `rung` of `count`
 // rises to `ink + rung * span / (count - 1)` in units of 2^-16. Its depth is its rise, and `ceiling` at the most. A
 // depth is the cube root of a luminance, and thus the ladder of the depths is the ladder of the luminance. The hue of a
 // rung is
