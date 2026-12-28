@@ -25,7 +25,6 @@ import argparse
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 
@@ -41,14 +40,11 @@ INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', re.MULTILINE)
 OUT = os.path.join(ROOT, "build", "compile_commands.json")
 # MMgr and the embedded types under it keep the layout of a library. Each include names its header from their include
 # and src folders, and two headers there can share a name. Their headers stay outside the union, and clang reads them
-# as C. Every entry takes the folders and settings that file_defs.sh gives a program that links MMgr
-# (FILE_DEFS_MMGR_FLAGS)
+# as C. Every entry takes the folders and settings that a program gives the sources that link MMgr (library_flags)
 LIBRARIES = tuple(os.path.join(ROOT, "deps", name) for name in ("mmgr", "embedded_types"))
-# The script is in base: this repository, or a dep of it
-FILE_DEFS = next((path for path in (os.path.join(ROOT, *folder, "includes", "file_defs", "file_defs.sh") for folder in ((), ("deps", "base")))
-                  if os.path.isfile(path)), None)
-ASSIGNED = re.compile(r'^([A-Z_]+)="([^"]*)"$', re.MULTILINE)
-MMGR_FLAGS = re.compile(r"^FILE_DEFS_MMGR_FLAGS=\(([^)]*)\)", re.MULTILINE)
+MMGR_SETTINGS = ("-DMMGR_ENABLE_DMA=0", "-DMMGR_ENABLE_EXTRAM=0", "-DMMGR_ALIGN_BYTES=32")
+# the owners of a program, which its build includes ahead of every source (platform_places.h). A library has none
+OWNERS = os.path.join(ROOT, "ui", "cli", "src", "cli_owners.h")
 
 
 def slashed(path):
@@ -77,28 +73,11 @@ def own_folders():
     return [os.path.join(top, "includes") for top in tops if os.path.isdir(os.path.join(top, "includes"))]
 
 
-# FILE_DEFS_MMGR_FLAGS as file_defs.sh writes it, with each variable as that file assigns it. FILE_DEFS_SOURCE is the
-# folder of the script, and PLATFORM_DEPS is the folder of the deps
+# the folders of MMgr and of the embedded types, the settings of MMgr, and the includes of this repository and of each dep
 def library_flags():
-    if FILE_DEFS is None:
-        return []
-    with open(FILE_DEFS, encoding="utf-8") as script:
-        text = script.read()
-    known = {"FILE_DEFS_SOURCE": os.path.dirname(FILE_DEFS), "PLATFORM_DEPS": os.path.join(ROOT, "deps")}
-    for name, value in ASSIGNED.findall(text):
-        known.setdefault(name, value)
-    words = MMGR_FLAGS.search(text)
-    if words is None:
-        return []
-    flags = []
-    for word in shlex.split(words.group(1)):
-        if "FILE_DEFS_OWN_FOLDERS" in word:
-            flags += [part for folder in own_folders() for part in ("-I", slashed(folder))]
-            continue
-        for _ in range(len(known)):
-            word = re.sub(r"\$\{?([A-Z_]+)\}?", lambda used: known.get(used.group(1), used.group(0)), word)
-        flags.append(slashed(word) if os.sep in word or "/" in word else word)
-    return flags
+    mmgr, types = LIBRARIES
+    folders = [os.path.join(mmgr, "include"), os.path.join(mmgr, "src"), os.path.join(types, "include"), os.path.join(types, "test", "support")]
+    return [part for folder in folders + own_folders() for part in ("-I", slashed(folder))] + list(MMGR_SETTINGS)
 
 
 def included(path):
@@ -256,8 +235,7 @@ def main():
     # needs neither the toolkits nor that build
     cuda, architecture, host = ("", "sm_86", []) if options.no_toolchain else toolchain()
     folders = {scope: ["-I" + directory for directory in sorted(found)] for scope, found in header_folders.items()}
-    # the owners of the programs, which each build of a program includes ahead of every source (platform_places.h)
-    owners = [word for name in ("ui/cli/src/cli_owners.h", "ui/r2d/r2d_owners.h") for word in ("-include", slashed(os.path.join(ROOT, name)))]
+    owners = ["-include", slashed(OWNERS)] if os.path.isfile(OWNERS) else []
     includes = library_flags() + owners + folders[""] + ["-I" + slashed(ROOT)]
     cuda_flags = ["clang++", "-xcuda", "--cuda-gpu-arch=" + architecture, "-Wno-unknown-cuda-version", "-std=c++17"]
     if cuda:

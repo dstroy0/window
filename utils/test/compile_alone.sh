@@ -8,7 +8,7 @@
 set -u
 TOP="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 CC="${CC:-clang}"
-source "$TOP/deps/base/includes/program/build_parts/library.sh"
+source "$TOP/deps/export/includes/program/build_parts/library.sh"
 source "$TOP/includes/window/window_sources.sh"
 window_sources_found
 case "$(uname -s)" in
@@ -22,7 +22,7 @@ mkdir -p "$OUT"
 LANES="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 cd "$TOP" || exit 1
 printf '%s\0' "${SOURCES[@]#"$TOP/"}" |
-    xargs -0 -P "$LANES" -n 4 "$CC" ${TARGET:+"$TARGET"} -std=c11 -fsyntax-only -Wall -Wextra -I deps/base/includes "${MMGR_LIBRARY_WORDS[@]}" > "$OUT/log.txt" 2>&1
+    xargs -0 -P "$LANES" -n 4 "$CC" ${TARGET:+"$TARGET"} -std=c11 -fsyntax-only -Wall -Wextra -I deps/export/includes "${MMGR_LIBRARY_WORDS[@]}" > "$OUT/log.txt" 2>&1
 CODE=$?
 grep -E 'error:' "$OUT/log.txt" | sort | uniq | head -40
 echo "compile alone: ${#SOURCES[@]} sources, $(grep -c 'error:' "$OUT/log.txt") errors, $(grep -c 'warning:' "$OUT/log.txt") warnings"

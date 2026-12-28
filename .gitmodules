@@ -6,7 +6,7 @@
 	path = deps/embedded_types
 	url = https://github.com/dstroy0/embedded_types.git
 	branch = main
-[submodule "deps/base"]
-	path = deps/base
-	url = https://github.com/dstroy0/base.git
+[submodule "deps/export"]
+	path = deps/export
+	url = https://github.com/dstroy0/export.git
 	branch = main
