@@ -59,13 +59,14 @@ static void wayland_window_init(WaylandSystem *system, const SystemPositionTitle
     }
     if (display->decorations != 0u)
     {
-        // the window draws its own title bar and border until View's System Title Bar asks for the compositor's
+        // The mode goes before the first commit, as the open asks. The compositor's configure of the decoration then
+        // says which it gives
         system->decoration = wayland_made(wire, display->decorations, ZXDG_DECORATION_MANAGER_GET_TOPLEVEL_DECORATION);
         wayland_put_u32(wire, system->toplevel);
         wayland_request_end(wire);
         if (wayland_request(wire, system->decoration, ZXDG_TOPLEVEL_DECORATION_SET_MODE))
         {
-            wayland_put_u32(wire, ZXDG_DECORATION_CLIENT_SIDE);
+            wayland_put_u32(wire, args->decorated ? ZXDG_DECORATION_SERVER_SIDE : ZXDG_DECORATION_CLIENT_SIDE);
             wayland_request_end(wire);
         }
     }

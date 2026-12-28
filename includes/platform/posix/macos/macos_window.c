@@ -1333,6 +1333,11 @@ System *system_open(const SystemPositionTitleCfg *args)
         system_selector("addObserver:selector:name:object:"), system->delegate, system_selector("motionChanged:"),
         system_string("AppleInterfaceThemeChangedNotification"), (id)EMBED_NULL);
     system_send_bool(system_application(), "activateIgnoringOtherApps:", YES);
+    // AppKit's title bar goes on before the window shows, as the open asks
+    if (args->decorated)
+    {
+        EMBED_CALL(system_table.act, SystemCfg, .system = system, .act = ACT_DECORATED);
+    }
     system_window_shown(system);
     if (args->place->maximized)
     {
@@ -1361,6 +1366,10 @@ System *system_owner_open(const SystemPositionTitleCfg *args)
                                                 system->window, SYSTEM_ORDERED_ABOVE);
     owner->owned = system;
     owner->blocked = args->modal;
+    if (args->decorated)
+    {
+        EMBED_CALL(system_table.act, SystemCfg, .system = system, .act = ACT_DECORATED);
+    }
     system_window_shown(system);
     system_pool_close(pool);
     return system;

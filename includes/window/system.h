@@ -1,10 +1,10 @@
 // orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // system.h: the face of the system that the window is on, the only part of the program written twice, once a system.
-// That is the monitors' areas, and a window opened undecorated at a place. The window passes its events on as they
-// come, and presents its pixels from a raster that it gets. Its thread wakes from another, and the code reads its
-// place, changes its state, and closes it. Also the scale that the system draws it at. Nothing here takes memory: each
-// window's record is the body's own (windows_window.c, x11_window.c, in the folders of the platform)
+// That is the monitors' areas, and a window opened at a place, with the system's decorations or none. The window passes
+// its events on as they come, and presents its pixels from a raster that it gets. Its thread wakes from another, and
+// the code reads its place, changes its state, and closes it. Also the scale that the system draws it at. Nothing here
+// takes memory: each window's record is the body's own (windows_window.c, x11_window.c, in the folders of the platform)
 #ifndef SYSTEM_H
 #define SYSTEM_H
 #include "base/callback_cfg/callback_cfg.h"
@@ -59,8 +59,8 @@ unsigned int platform_system_areas(const SystemAreasCfg *args);
 // the whole size of the monitor with the max pixels, and the part that a taskbar covers with the rest. That is where a
 // window that fills it is. It is 0 by 0 where there is no display
 void system_display_max(const SystemWidthCfg *args);
-// a window opened undecorated at `place`, titled `title`, its events passed as `events` says with `context`: the
-// window, or EMBED_NULL with why given
+// A window opened at `place`, titled `title`, its events passed as `events` says with `context`. It has the system's
+// decorations where `decorated` is 1. The answer is the window, or EMBED_NULL with why given
 System *system_open(const SystemPositionTitleCfg *args);
 // the loop run until the window closes
 void system_run(const SystemCfg *args);
@@ -69,10 +69,10 @@ void system_run(const SystemCfg *args);
 void system_close(const SystemCfg *args);
 // the record given back once the loop returned
 void system_free(const SystemCfg *args);
-// a second window opened undecorated at `place`, which goes anywhere on any monitor and is in front of `owner`: the
-// window, or EMBED_NULL with why given. It passes its events as `events` says with `context`, on the owner's loop and
-// the owner's thread. It writes its pixels through the system's drawing calls. The code closes it and gives it back as
-// any other, before its owner. Its close leaves the owner and its loop running
+// A second window opened at `place`, decorated as `decorated` says, anywhere on any monitor and in front of `owner`.
+// The answer is the window, or EMBED_NULL with why given. It passes its events as `events` says with `context`, on
+// the owner's loop and the owner's thread. It writes its pixels through the system's drawing calls. The code closes it
+// and gives it back as any other, before its owner. Its close leaves the owner and its loop running
 System *system_owner_open(const SystemPositionTitleCfg *args);
 // every event that waits, taken and passed on, with the loop not run, for a check that posts events to the window
 void system_pumped(const SystemCfg *args);
@@ -128,6 +128,9 @@ struct SystemPositionTitleCfg
     System *owner;
     // 1 where the window is modal: its owner takes no input while it is
     int modal;
+    // 1 where the window opens with the system's decorations, as ACT_DECORATED gives them. The body applies them before
+    // the window first shows. The window manager then places the window with its frame
+    int decorated;
 };
 
 struct SystemTitleIconCfg

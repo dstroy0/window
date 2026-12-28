@@ -1207,9 +1207,9 @@ static void system_display_next(const SystemX11Ctx *args)
     }
 }
 
-// A window made at `place` on the record's connection, undecorated, and not yet mapped. It has its protocols, its least
-// size, its contexts of graphics and its cursor of no pixels. Its depth is 32 where the screen has a visual of 32 bits
-// and a compositing manager runs
+// A window made at `place` on the record's connection, with the record's decorations, and not yet mapped. It has its
+// protocols, its least size, its contexts of graphics and its cursor of no pixels. Its depth is 32 where the screen has
+// a visual of 32 bits and a compositing manager runs
 EMBED_INLINE void system_window_init(const SystemX11Ctx *args)
 {
     X11Wire *const display = args->system->display;
@@ -1275,7 +1275,8 @@ EMBED_INLINE void system_window_init(const SystemX11Ctx *args)
         x11_change_gc_function(display, args->system->opaque_gc, X11_GX_OR);
         x11_change_gc_foreground(display, args->system->opaque_gc, 0xff000000u);
     }
-    // the decorations taken off. The window's own title bar holds its controls until View's System Title Bar asks
+    // The decorations asked or taken off before the map. A window manager places a window with its frame from the
+    // hints that it reads at the map. XWayland under labwc adds a later frame around the window's place, off the top
     EMBED_CALL(system_hints_written, SystemX11Ctx, .system = args->system);
     args->system->protocols = x11_intern_atom(display, "WM_PROTOCOLS", 0);
     args->system->delete_window = x11_intern_atom(display, "WM_DELETE_WINDOW", 0);
@@ -1343,6 +1344,7 @@ X11System *x11_system_open(const SystemPositionTitleCfg *args)
         mmgr_line_put(args->err_msg, command_line_message("window.wake-pipe-failed"));
         return EMBED_NULL;
     }
+    system->decorated = args->decorated;
     EMBED_CALL(system_window_init, SystemX11Ctx, .system = system, .place = args->place, .title = args->title);
     EMBED_CALL(system_settings_watch, SystemX11Ctx, .system = system);
     x11_map_window(system->display, system->window);
@@ -1366,6 +1368,7 @@ X11System *x11_system_owner_open(const SystemPositionTitleCfg *args, X11System *
     system->context = args->context;
     system->display = owner->display;
     system->owner = owner;
+    system->decorated = args->decorated;
     EMBED_CALL(system_window_init, SystemX11Ctx, .system = system, .place = args->place, .title = args->title);
     // the window manager saves a transient window in front of the one it is for, from WM_TRANSIENT_FOR of WINDOW as
     // XSetTransientForHint writes it

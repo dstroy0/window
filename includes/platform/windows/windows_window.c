@@ -1401,6 +1401,11 @@ System *system_open(const SystemPositionTitleCfg *args)
     {
         return EMBED_NULL;
     }
+    // the frame goes on before the window shows, as the open asks
+    if (args->decorated)
+    {
+        EMBED_CALL(system_table.act, SystemCfg, .system = system, .act = ACT_DECORATED);
+    }
     ShowWindow(system->window, args->place->maximized ? SW_SHOWMAXIMIZED : SW_SHOW);
     return system;
 }
@@ -1419,6 +1424,10 @@ System *system_owner_open(const SystemPositionTitleCfg *args)
     // place are far inside what an int represents
     system->min_width = (int)args->place->width;
     system->min_height = (int)args->place->height;
+    if (args->decorated)
+    {
+        EMBED_CALL(system_table.act, SystemCfg, .system = system, .act = ACT_DECORATED);
+    }
     ShowWindow(system->window, SW_SHOW);
     // A modal window disables its owner. Thus the system refuses the owner's input until the modal window closes
     if (args->modal)
