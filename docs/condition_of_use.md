@@ -10,7 +10,7 @@ The largest language corpus is Salishan speech, and all else in the languages ca
 
 **This work does not exist without the speakers.**
 
-Each table in the Salishan corpus opens with the person who spoke. That comes before the linguist who published, and before anyone who read it into a file. Where a paper cites a published dictionary and never says who spoke, its entry says so. The [Salishan](https://github.com/dstroy0/window/tree/main/theory/theory/Salishan) research paper carries that index, written speaker first.
+Each table in the Salishan corpus opens with the person who spoke. That comes before the linguist who published, and before anyone who read it into a file. Where a paper cites a published dictionary and never says who spoke, its entry says so. The [Salishan](https://github.com/dstroy0/orior/tree/main/theory/theory/Salishan) research paper carries that index, written speaker first.
 
 The rationale is simple:
 
@@ -26,7 +26,7 @@ The rationale is simple:
 
 ## Language that comes back out
 
-These tools read a language and can put one back. [`to_phonemes.py`](https://github.com/dstroy0/window/blob/main/examples/language/1_represent/to_phonemes.py), [`encode_percussive.py`](https://github.com/dstroy0/window/blob/main/examples/language/1_represent/encode_percussive.py) and the sound representation work do the jobs in their names, and [`regeneration_limit.py`](https://github.com/dstroy0/window/blob/main/examples/art/4_measure/regeneration_limit.py) measures how much of a source a regeneration recovers. Any other statement would be a false claim about the code, and a safeguard that rests on a false claim is not a safeguard.
+These tools read a language and can put one back. [`to_phonemes.py`](https://github.com/dstroy0/orior/blob/main/examples/language/1_represent/to_phonemes.py), [`encode_percussive.py`](https://github.com/dstroy0/orior/blob/main/examples/language/1_represent/encode_percussive.py) and the sound representation work do the jobs in their names, and [`regeneration_limit.py`](https://github.com/dstroy0/orior/blob/main/examples/art/4_measure/regeneration_limit.py) measures how much of a source a regeneration recovers. Any other statement would be a false claim about the code, and a safeguard that rests on a false claim is not a safeguard.
 
 Regeneration is faithful near the subject and escapes it with distance. Close to the center of mass of the subject the output is a copy. Move outward and it carries more, until at some distance it leaves the source distribution and is no longer that language. Past that it becomes obvious nonsense, and it fools nobody.
 
@@ -50,7 +50,7 @@ The method strips the sense out of a text, and one instrument can then read a sc
 
 ## People named by their writing
 
-The reading finds a writer. Take seven people who each wrote English prose in one period. It puts a text with its own writer 77.4 percent of the time, against one in seven by chance. [`author_test.py`](https://github.com/dstroy0/window/blob/main/examples/language/4_measure/author_test.py) runs it.
+The reading finds a writer. Take seven people who each wrote English prose in one period. It puts a text with its own writer 77.4 percent of the time, against one in seven by chance. [`author_test.py`](https://github.com/dstroy0/orior/blob/main/examples/language/4_measure/author_test.py) runs it.
 
 On a text with no name on it, that is a way to name a person who chose to stay unnamed. Do not use it to name anyone who has not agreed to a name. A match is a measurement against a set somebody chose, and never a proof. The person it names wrongly carries the cost of that.
 
@@ -68,7 +68,7 @@ Use only data that you have permission to hold, under the terms that came with i
 
 ## Systems you do not own
 
-The instruments measure SHA-256, the block header of a chain and number-theoretic transforms. They found one failure: a twiddle table taken without a proof, which silently returned each coefficient wrong. A published fault attack uses that failure to recover a key and forge a signature. The [twiddle proof](https://github.com/dstroy0/window/tree/main/theory/theory/precision) names it.
+The instruments measure SHA-256, the block header of a chain and number-theoretic transforms. They found one failure: a twiddle table taken without a proof, which silently returned each coefficient wrong. A published fault attack uses that failure to recover a key and forge a signature. The [twiddle proof](https://github.com/dstroy0/orior/tree/main/theory/theory/precision) names it.
 
 Test only what you own or have permission to test. A finding in someone else's system goes to them first, in private. A finding in this one goes through [SECURITY.md](https://github.com/dstroy0/window/blob/main/SECURITY.md).
 
