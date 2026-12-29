@@ -638,3 +638,7 @@ number	source
 0x027d	deps/export/utils/test/includes/text/json_tree/test_json_tree/unity_runner.c
 0x027e	deps/export/utils/test/includes/text/test_text/test_text.c
 0x027f	deps/export/utils/test/includes/text/test_text/unity_runner.c
+0x0280	deps/export/includes/formats/prores/prores.c
+0x0281	deps/export/includes/formats/prores/prores.h
+0x0282	deps/export/utils/test/includes/formats/prores/test_prores/test_prores.c
+0x0283	deps/export/utils/test/includes/formats/prores/test_prores/unity_runner.c
