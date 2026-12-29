@@ -695,6 +695,94 @@ int x11_query_extension(X11Wire *wire, const char *name, unsigned int *opcode, u
 
 // ---- the extensions ----
 
+X11Id x11_render_argb(X11Wire *wire, unsigned int opcode)
+{
+    // QueryVersion of render.xml, minor 0, for version 0.11
+    unsigned char head[32];
+    if (!x11_request(wire, opcode, 0u, 3ULL))
+    {
+        return X11_NONE;
+    }
+    x11_put32(wire, 0u);
+    x11_put32(wire, 11u);
+    if (!x11_reply(wire, wire->sent, head))
+    {
+        return X11_NONE;
+    }
+    const embed_u32 major =
+        (embed_u32)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = head + 8, .width = MMGR_ENDIAN_32);
+    const embed_u32 minor =
+        (embed_u32)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = head + 12, .width = MMGR_ENDIAN_32);
+    if ((major == 0u) && (minor < 5u))
+    {
+        return X11_NONE;
+    }
+    // QueryPictFormats, minor 1. The head of the reply holds the count of formats at 8, and each PICTFORMINFO is 28
+    // bytes. It holds the id, the type with 1 for direct, and the depth. The shift and the mask of each channel are
+    // CARD16 from 8 on, red first and alpha last
+    if (!x11_request(wire, opcode, 1u, 1ULL) || !x11_reply(wire, wire->sent, head))
+    {
+        return X11_NONE;
+    }
+    static const embed_u32 s_channels[8] = {16u, 0xffu, 8u, 0xffu, 0u, 0xffu, 24u, 0xffu};
+    const embed_u32 formats =
+        (embed_u32)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = head + 8, .width = MMGR_ENDIAN_32);
+    X11Id found = X11_NONE;
+    for (embed_u32 at = 0u; (at < formats) && (found == X11_NONE); at += 1u)
+    {
+        unsigned char info[28];
+        if (x11_reply_take(wire, info, EMBED_SIZEOF(info)) != EMBED_SIZEOF(info))
+        {
+            break;
+        }
+        int same = (info[4] == 1u) && (info[5] == 32u);
+        for (unsigned int channel = 0u; channel < 8u; channel += 1u)
+        {
+            same = same && ((embed_u32)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = info + 8 + (2u * channel),
+                                                  .width = MMGR_ENDIAN_16) == s_channels[channel]);
+        }
+        if (same)
+        {
+            found = (X11Id)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = info, .width = MMGR_ENDIAN_32);
+        }
+    }
+    x11_reply_done(wire);
+    return found;
+}
+
+void x11_render_picture(X11Wire *wire, unsigned int opcode, X11Id picture, X11Id drawable, X11Id format)
+{
+    if (!x11_request(wire, opcode, 4u, 5ULL))
+    {
+        return;
+    }
+    x11_put32(wire, picture);
+    x11_put32(wire, drawable);
+    x11_put32(wire, format);
+    x11_put32(wire, 0u);
+}
+
+void x11_render_picture_free(X11Wire *wire, unsigned int opcode, X11Id picture)
+{
+    if (x11_request(wire, opcode, 7u, 2ULL))
+    {
+        x11_put32(wire, picture);
+    }
+}
+
+void x11_render_cursor(X11Wire *wire, unsigned int opcode, X11Id cursor, X11Id picture, unsigned int hot_x,
+                       unsigned int hot_y)
+{
+    if (!x11_request(wire, opcode, 27u, 4ULL))
+    {
+        return;
+    }
+    x11_put32(wire, cursor);
+    x11_put32(wire, picture);
+    x11_put16(wire, hot_x);
+    x11_put16(wire, hot_y);
+}
+
 int x11_xi_query_version(X11Wire *wire, unsigned int opcode, unsigned int major, unsigned int minor,
                          unsigned int *major_out, unsigned int *minor_out)
 {

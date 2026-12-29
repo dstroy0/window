@@ -352,6 +352,17 @@ void x11_free_colormap(X11Wire *wire, X11Id colormap);
 // a cursor of `source` through `mask_pixmap`, with the colors of its fore and its back black, its hot spot at 0, 0
 void x11_create_cursor(X11Wire *wire, X11Id cursor, X11Id source, X11Id mask_pixmap);
 void x11_free_cursor(X11Wire *wire, X11Id cursor);
+// RENDER's format of 32 bits with alpha, for the extension at `opcode`: alpha, red, green and blue from the high byte
+// down. The call first tells the server the version of the client, as the extension asks. Returns the id of the
+// format, or X11_NONE where the server has none. A RENDER older than 0.5 has no cursor of a picture, and gives X11_NONE
+// too
+X11Id x11_render_argb(X11Wire *wire, unsigned int opcode);
+// RENDER's `picture` of `drawable` in `format`, with every default value
+void x11_render_picture(X11Wire *wire, unsigned int opcode, X11Id picture, X11Id drawable, X11Id format);
+void x11_render_picture_free(X11Wire *wire, unsigned int opcode, X11Id picture);
+// a cursor of the pixels of `picture` with their alpha, its hot spot at `hot_x`, `hot_y`
+void x11_render_cursor(X11Wire *wire, unsigned int opcode, X11Id cursor, X11Id picture, unsigned int hot_x,
+                       unsigned int hot_y);
 // whether the server has the extension `name`, and its opcode, its first event and its first error
 int x11_query_extension(X11Wire *wire, const char *name, unsigned int *opcode, unsigned int *first_event,
                         unsigned int *first_error);

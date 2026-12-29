@@ -1345,6 +1345,20 @@ static void system_display_next(const SystemX11Ctx *args)
     }
 }
 
+// The cursor `none` with no pixels, from a clear one-pixel map, as XCreateBitmapFromData and XCreatePixmapCursor make
+// it. `window` names the screen of the map
+static void system_cursor_clear(X11Wire *display, X11Id window, X11Id none)
+{
+    const X11Id clear = x11_wire_id(display);
+    x11_create_pixmap(display, clear, window, 1u, 1u, 1u);
+    const X11Id clear_gc = x11_wire_id(display);
+    x11_create_gc(display, clear_gc, clear);
+    x11_put_bitmap_cleared(display, clear, clear_gc, 1u, 1u);
+    x11_free_gc(display, clear_gc);
+    x11_create_cursor(display, none, clear, clear);
+    x11_free_pixmap(display, clear);
+}
+
 // A window made at `place` on the record's connection, with the record's decorations, and not yet mapped. It has its
 // protocols, its least size, its contexts of graphics and its cursor of no pixels. Its depth is 32 where the screen has
 // a visual of 32 bits and a compositing manager runs
@@ -1441,21 +1455,14 @@ EMBED_INLINE void system_window_init(const SystemX11Ctx *args)
     size_hints[6] = POSITION_MIN_HEIGHT;
     x11_change_property(display, args->system->window, X11_ATOM_WM_NORMAL_HINTS, X11_ATOM_WM_SIZE_HINTS, 32u,
                         size_hints, SYSTEM_SIZE_HINTS_WORDS);
-    // The window draws its own pointer over all of its pixels. The cursor on it has no pixels, from a clear one-pixel
-    // map, as XCreateBitmapFromData and XCreatePixmapCursor make it. The window keeps its reference to the cursor after
-    // it defines the cursor on it. Thus the call frees the cursor and the map at once
-    const X11Id clear = x11_wire_id(display);
-    x11_create_pixmap(display, clear, args->system->window, 1u, 1u, 1u);
-    const X11Id clear_gc = x11_wire_id(display);
-    x11_create_gc(display, clear_gc, clear);
-    x11_put_bitmap_cleared(display, clear, clear_gc, 1u, 1u);
-    x11_free_gc(display, clear_gc);
+    // The window shows its own pointer over all of its pixels, and its cursor has no pixels until the first put of that
+    // pointer. The window keeps its reference to the cursor after it defines the cursor on it. Thus the call frees the
+    // cursor at once
     const X11Id none = x11_wire_id(display);
-    x11_create_cursor(display, none, clear, clear);
+    system_cursor_clear(display, args->system->window, none);
     const X11Attributes cursor = {.value_mask = X11_CW_CURSOR, .cursor = none};
     x11_change_attributes(display, args->system->window, &cursor);
     x11_free_cursor(display, none);
-    x11_free_pixmap(display, clear);
 }
 
 int x11_system_ready(void)
@@ -1887,6 +1894,130 @@ static X11Wire *s_pointer_display;
 static unsigned int s_pointer_shape;
 static int s_pointer_refused;
 
+// The cursor that shows the pointer of the user, `at` of 0, on the window under it. The server blends a cursor with
+// alpha on its own. A window of 32 bits needs a compositor for that, and shows a black block with none. The record
+// holds the opcode of RENDER and its format with alpha. It also holds the pixmap, its context, its picture and the two
+// cursors, each id kept for the next picture. Last, the window that shows the cursor
+typedef struct
+{
+    int tried;
+    unsigned int opcode;
+    X11Id format;
+    X11Id pixmap;
+    X11Id context;
+    X11Id picture;
+    X11Id cursor;
+    X11Id clear;
+    int made;
+    X11Id window;
+} SystemCursor;
+static SystemCursor s_cursor;
+
+// the connection of the surfaces, opened at the first call: 1 where it is open
+static int system_pointer_connected(void)
+{
+    static int s_tried;
+    if ((s_pointer_display == EMBED_NULL) && !s_tried)
+    {
+        s_tried = 1;
+        s_pointer_display = x11_wire_open();
+    }
+    return s_pointer_display != EMBED_NULL;
+}
+
+// whether the server can show a picture as a cursor. The first call asks the server, and makes the ids and the cursor
+// of no pixels
+static int system_cursor_ready(void)
+{
+    SystemCursor *const cursor = &s_cursor;
+    if (!cursor->tried && system_pointer_connected())
+    {
+        X11Wire *const display = s_pointer_display;
+        unsigned int event_base = 0u;
+        unsigned int error_base = 0u;
+        cursor->format = x11_query_extension(display, "RENDER", &cursor->opcode, &event_base, &error_base)
+                             ? x11_render_argb(display, cursor->opcode)
+                             : X11_NONE;
+        if (cursor->format != X11_NONE)
+        {
+            cursor->pixmap = x11_wire_id(display);
+            cursor->context = x11_wire_id(display);
+            cursor->picture = x11_wire_id(display);
+            cursor->cursor = x11_wire_id(display);
+            cursor->clear = x11_wire_id(display);
+            system_cursor_clear(display, x11_wire_screen(display)->root, cursor->clear);
+        }
+    }
+    cursor->tried = 1;
+    return (s_pointer_display != EMBED_NULL) && (cursor->format != X11_NONE);
+}
+
+// the cursor `shown` put on `window`
+static void system_cursor_on(X11Id window, X11Id shown)
+{
+    const X11Attributes attributes = {.value_mask = X11_CW_CURSOR, .cursor = shown};
+    x11_change_attributes(s_pointer_display, window, &attributes);
+}
+
+// the cursor taken off the window that shows it
+static void system_cursor_off(void)
+{
+    if (s_cursor.window != X11_NONE)
+    {
+        system_cursor_on(s_cursor.window, s_cursor.clear);
+        s_cursor.window = X11_NONE;
+        (void)x11_wire_flush(s_pointer_display);
+    }
+}
+
+// The picture of `args` as the cursor of `window`. The server moves a cursor itself, and thus a put of a place alone
+// asks nothing of it. The window keeps its reference to the last cursor until the next one is on it
+static void system_cursor_put(X11Id window, const SystemPointerCfg *args)
+{
+    X11Wire *const display = s_pointer_display;
+    SystemCursor *const cursor = &s_cursor;
+    const int pictured = (args->picture != EMBED_NULL) && (args->width > 0u) && (args->height > 0u) &&
+                         (args->width <= POINTER_PIXELS_MAX) && (args->height <= POINTER_PIXELS_MAX);
+    if (pictured)
+    {
+        // a cursor takes the sides of its picture, and thus each picture has a pixmap of its own sides
+        x11_create_pixmap(display, cursor->pixmap, x11_wire_screen(display)->root, 32u, args->width, args->height);
+        x11_create_gc(display, cursor->context, cursor->pixmap);
+        const X11ImageCfg image = {.drawable = cursor->pixmap,
+                                   .gc = cursor->context,
+                                   .depth = 32u,
+                                   .pixels = args->picture,
+                                   .row_pixels = args->width,
+                                   .left = 0u,
+                                   .top = 0u,
+                                   .width = args->width,
+                                   .height = args->height,
+                                   .x = 0,
+                                   .y = 0};
+        (void)x11_put_image(display, &image);
+        x11_render_picture(display, cursor->opcode, cursor->picture, cursor->pixmap, cursor->format);
+        if (cursor->made)
+        {
+            x11_free_cursor(display, cursor->cursor);
+        }
+        x11_render_cursor(display, cursor->opcode, cursor->cursor, cursor->picture, args->hot_x, args->hot_y);
+        x11_render_picture_free(display, cursor->opcode, cursor->picture);
+        x11_free_gc(display, cursor->context);
+        x11_free_pixmap(display, cursor->pixmap);
+        cursor->made = 1;
+    }
+    if (cursor->made && (pictured || (cursor->window != window)))
+    {
+        if (cursor->window != window)
+        {
+            system_cursor_off();
+        }
+        system_cursor_on(window, cursor->cursor);
+        cursor->window = window;
+        (void)x11_wire_flush(display);
+    }
+}
+
 // Every part of the surface `pointer` let go, and the record left empty with its refusal kept
 static void system_pointer_release(SystemPointer *pointer)
 {
@@ -1919,13 +2050,12 @@ static void system_pointer_release(SystemPointer *pointer)
 // connection cannot make lets every part go, and the call does not open the surface again
 static void system_pointer_open(SystemPointer *pointer)
 {
-    if ((s_pointer_display == EMBED_NULL) && !s_pointer_refused)
+    if ((s_pointer_shape == 0u) && !s_pointer_refused)
     {
-        s_pointer_display = x11_wire_open();
         unsigned int event_base = 0u;
         unsigned int error_base = 0u;
         s_pointer_refused =
-            (s_pointer_display == EMBED_NULL) ||
+            !system_pointer_connected() ||
             !x11_query_extension(s_pointer_display, "SHAPE", &s_pointer_shape, &event_base, &error_base) ||
             (x11_wire_screen(s_pointer_display)->visual_32 == X11_NONE);
     }
@@ -1995,6 +2125,19 @@ void x11_system_pointer_put(const X11System *system, const SystemPointerCfg *arg
 {
     if (args->at >= SYSTEM_POINTERS)
     {
+        return;
+    }
+    // With no compositor, the pointer of the user is the cursor of the window under it. A window with no 32 bits says
+    // that no compositor runs. With one, the surface blends, and XWayland shows a new cursor only after a motion. A put
+    // with no hot point or with no window keeps the surface, as a pointer driven through the door has no window
+    if ((args->at == 0u) && !args->shown)
+    {
+        system_cursor_off();
+    }
+    if ((args->at == 0u) && args->shown && (system != EMBED_NULL) && (system->depth != 32u) &&
+        ((args->hot_x | args->hot_y) != 0u) && system_cursor_ready())
+    {
+        system_cursor_put(system->window, args);
         return;
     }
     SystemPointer *const pointer = &s_pointers[args->at];
@@ -2073,8 +2216,10 @@ void x11_system_pointer_close(void)
     }
     if (s_pointer_display != EMBED_NULL)
     {
+        // the server frees the cursors with the connection
         x11_wire_close(s_pointer_display);
         s_pointer_display = EMBED_NULL;
+        s_cursor.format = X11_NONE;
     }
 }
 

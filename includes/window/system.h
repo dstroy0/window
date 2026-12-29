@@ -114,7 +114,10 @@ int system_scheme_light(const SystemPositionCfg *args);
 // A put moves the surface `at`: the picture's top left goes to x, y of the client of `system_read`. Where `picture` is
 // not EMBED_NULL, the code copies it first: `width` by `height` pixels, each its color multiplied by its alpha. A
 // `shown` of 0 takes the surface off the screen. The first put of a surface opens it, and a surface that the system
-// refuses shows nothing. The close lets every part of every surface go
+// refuses shows nothing. The close lets every part of every surface go.
+//
+// `hot_x`, `hot_y` is the hot point in the picture. With it, X11 can give the picture to the server as the cursor of
+// the window, and the server blends it with no compositor. A hot point of 0, 0 says that the caller gives none
 #define SYSTEM_POINTERS 16u
 void system_pointer_put(const SystemPointerCfg *args);
 void system_pointer_close(const SystemPointerCfg *args);
@@ -185,6 +188,8 @@ struct SystemPointerCfg
     unsigned int height;
     int x;
     int y;
+    unsigned int hot_x;
+    unsigned int hot_y;
     int shown;
 };
 
