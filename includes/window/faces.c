@@ -27,7 +27,30 @@ static const char *(*s_page_path)(unsigned int face);
 typedef struct
 {
     unsigned int face;
+    char (*paths)[PATH_MAX_LEN];
 } FacesCtx;
+
+// Where the regular face of a family is a collection, its path goes to each style that has no file of its own. A system
+// can put the four fonts of a family in one file, and the glyphs then read each style from it
+static void faces_collected(const FacesCtx *args)
+{
+    static const char s_collection[] = ".ttc";
+    const embed_word end = EMBED_SIZEOF(s_collection) - 1u;
+    const embed_word length = cellul.len(&(CatenaFinitaCfg){.src = args->paths[0], .cap = PATH_MAX_LEN});
+    if ((length <= end) ||
+        !cellul.eq(&(CatenaFinitaCfg){
+            .src = args->paths[0] + (length - end), .other = s_collection, .cap = EMBED_SIZEOF(s_collection), .ci = 1}))
+    {
+        return;
+    }
+    for (unsigned int style = 1u; style < 4u; style += 1u)
+    {
+        if (args->paths[style][0] == '\0')
+        {
+            memor.cpy(&(MemoriaCfg){.dst = args->paths[style], .src = args->paths[0], .bytes = length + 1u});
+        }
+    }
+}
 
 // The path of `face` found. The code faces are among the monospace fonts, and the interface face and its bold, italic
 // and bold italic among the sans families. The reading face is among the serif families. The symbol face is the font of
@@ -48,6 +71,7 @@ static const char *faces_path(const FacesCtx *args)
         if (args->face <= FACE_CODE_BOLD_ITALIC)
         {
             EMBED_CALL(font_families.monospace, FontFamiliesCfg, .paths = paths);
+            EMBED_CALL(faces_collected, FacesCtx, .paths = paths);
             for (unsigned int code = FACE_CODE; code <= FACE_CODE_BOLD_ITALIC; code += 1u)
             {
                 memor.cpy(&(MemoriaCfg){.dst = s_path[code], .src = paths[code], .bytes = EMBED_SIZEOF(paths[code])});
@@ -61,6 +85,7 @@ static const char *faces_path(const FacesCtx *args)
             static const unsigned int s_styled[4] = {FACE_HEAD, FACE_HEAD_BOLD, FACE_HEAD_ITALIC,
                                                      FACE_HEAD_BOLD_ITALIC};
             EMBED_CALL(font_families.sans, FontFamiliesCfg, .paths = paths);
+            EMBED_CALL(faces_collected, FacesCtx, .paths = paths);
             for (unsigned int style = 0u; style < 4u; style += 1u)
             {
                 memor.cpy(&(MemoriaCfg){

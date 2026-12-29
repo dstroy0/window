@@ -3,6 +3,7 @@
 /*=======Automagically Detected Files To Include=====*/
 #include "unity.h"
 #include "../../window_check.h"
+#include "graphics/font/font_families.h"
 #include "window/block.h"
 #include "window/glyphs.h"
 
@@ -87,7 +88,7 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
   }
 #endif
   UnityBegin("utils/test/includes/window/test_glyphs/test_glyphs.c");
-  run_test(test_glyphs_checks, "test_glyphs_checks", 69);
+  run_test(test_glyphs_checks, "test_glyphs_checks", 70);
 
   return UNITY_END();
 }

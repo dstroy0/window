@@ -8,6 +8,7 @@
 // coverage is the glyph's own mask byte for byte, and at the others it moves right. Last, a font program as the pen
 // face draws a character that no face of the system holds
 #include "../../window_check.h"
+#include "graphics/font/font_families.h"
 #include "window/block.h"
 #include "window/glyphs.h"
 
@@ -95,6 +96,14 @@ void test_glyphs_checks(void)
     const int bold_read = EMBED_CALL(window_glyphs.head_bold_read, GlyphsCfg);
     cli_check(!bold_read || (EMBED_CALL(glyphs_face.face_had, GlyphsFaceCfg, .face = FACE_HEAD_BOLD) == FACE_HEAD_BOLD),
               "asked for, it is read where the system has it");
+    // a collection is one file with each style of the interface face, and thus the system has the bold
+    char sans[4][PATH_MAX_LEN];
+    EMBED_CALL(font_families.sans, FontFamiliesCfg, .paths = sans);
+    const embed_word sans_length = cellul.len(&(CatenaFinitaCfg){.src = sans[0], .cap = PATH_MAX_LEN});
+    const int collected =
+        (sans_length > 4u) &&
+        cellul.eq(&(CatenaFinitaCfg){.src = sans[0] + (sans_length - 4u), .other = ".ttc", .cap = 5u, .ci = 1});
+    cli_check(!collected || bold_read, "the bold of a collection is read from the file of the regular face");
     float bold_width = 0.0f;
     (void)EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_HEAD_BOLD,
                      .character = (unsigned int)'o', .size = 88u, .advance = &bold_width);

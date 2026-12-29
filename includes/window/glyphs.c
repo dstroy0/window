@@ -50,6 +50,26 @@ typedef struct
     float pitch;
     unsigned int phase;
 } GlyphsCtx;
+// The style of `face` in a file that holds the fonts of a family, FONT_STYLE_*. The code faces and the interface faces
+// can come from such a file. A file of one font takes no style, and each other face reads the first font of its file
+static unsigned int glyphs_face_style(unsigned int face)
+{
+    switch (face)
+    {
+    case FACE_CODE_BOLD:
+    case FACE_HEAD_BOLD:
+        return FONT_STYLE_BOLD;
+    case FACE_CODE_ITALIC:
+    case FACE_HEAD_ITALIC:
+        return FONT_STYLE_ITALIC;
+    case FACE_CODE_BOLD_ITALIC:
+    case FACE_HEAD_BOLD_ITALIC:
+        return FONT_STYLE_BOLD | FONT_STYLE_ITALIC;
+    default:
+        return FONT_STYLE_REGULAR;
+    }
+}
+
 // the face `face`, read from the file that the system of the caller holds for it. The call reads the ranges of the
 // character map through the work part of the glyphs. It then keeps them after the file, in the segment of the face in
 // the block. The result is 1, or 0 where the system has no such face. It is also 0 where the file passes the segment,
@@ -75,7 +95,8 @@ EMBED_INLINE int glyphs_face_read(const GlyphsCtx *args)
     }
     memor.set(&(MemoriaCfg){.dst = data + size, .val = 0, .bytes = GLYPHS_FILE_SLACK});
     Font *const font = &s_glyphs.face[args->face];
-    if (!EMBED_CALL(font_data.read, FontDataCfg, .font_out = font, .data = data, .size = size, .ranges = ranges))
+    if (!EMBED_CALL(font_data.read, FontDataCfg, .font_out = font, .data = data, .size = size, .ranges = ranges,
+                    .style = glyphs_face_style(args->face)))
     {
         return 0;
     }
