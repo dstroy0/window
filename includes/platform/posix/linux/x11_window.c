@@ -100,6 +100,32 @@ struct X11System
     Color border_active;
     Color border_inactive;
 };
+// A drag of the window by its caption or by a border, from the press of the left button to its release. The window
+// makes the drag itself, as the window manager puts its own cursor over the window through a drag that it makes. The
+// record holds the window that drags, EMBED_NULL for none, and the direction as the window manager numbers it. Then
+// come the place of the pointer on the root at the press, and the place and the sides of the window then. Then comes
+// the place of the surface of the pointer at the press, and the way that the pointer went since. `restored` is 1 where
+// the drag took the window out of its maximized state
+typedef struct
+{
+    X11System *system;
+    int direction;
+    int from_x;
+    int from_y;
+    int x;
+    int y;
+    int width;
+    int height;
+    int pointer_x;
+    int pointer_y;
+    int across;
+    int down;
+    int restored;
+} SystemDrag;
+static SystemDrag s_drag;
+// the pixels that the pointer goes on the caption of a maximized window before the drag takes the window out of it
+#define SYSTEM_DRAG_SLACK 4
+
 // The rows that one notch of the wheel scrolls. Then the Motif hints' flag that makes their decorations word count.
 // Then the decorations word that asks for all of them (MwmUtil.h of Motif). Last, the move and resize directions
 // of the window manager, as the specification numbers them, and its request to move
@@ -881,6 +907,89 @@ EMBED_INLINE void system_raw_read(const SystemX11Ctx *args)
     }
 }
 
+// the place of the surface of the pointer of the window on the root, into the drag
+static void system_drag_pointer_read(void);
+// the surface of the pointer of the window put where the drag has the pointer
+static void system_drag_pointer_put(void);
+
+// The drag begun from the press `event` in `direction`. 1, or 0 where the window manager has to make it, as the frame
+// of a decorated window is not the window's own
+EMBED_INLINE int system_drag_begun(const SystemX11Ctx *args)
+{
+    X11System *const system = args->system;
+    if (system->decorated || (system->maximized && (args->direction != MOVERESIZE_MOVE)))
+    {
+        return 0;
+    }
+    // a window's sides are far inside an int
+    s_drag = (SystemDrag){.system = system,
+                          .direction = args->direction,
+                          .from_x = args->event->root_x,
+                          .from_y = args->event->root_y,
+                          .x = args->event->root_x - args->event->x,
+                          .y = args->event->root_y - args->event->y,
+                          .width = (int)system->width,
+                          .height = (int)system->height};
+    system_drag_pointer_read();
+    return 1;
+}
+
+// The window put where the pointer of `event` drags it. The place and the sides come from those at the press, and thus
+// a move that comes late adds no error. A side stops at the least size of the window, and the side across from it stays
+EMBED_INLINE void system_dragged(const SystemX11Ctx *args)
+{
+    X11System *const system = args->system;
+    s_drag.across = args->event->root_x - s_drag.from_x;
+    s_drag.down = args->event->root_y - s_drag.from_y;
+    const int gone = (s_drag.across > SYSTEM_DRAG_SLACK) || (s_drag.across < -SYSTEM_DRAG_SLACK) ||
+                     (s_drag.down > SYSTEM_DRAG_SLACK) || (s_drag.down < -SYSTEM_DRAG_SLACK);
+    if (system->maximized)
+    {
+        // a click on the caption with a small move keeps the window maximized
+        if (gone && !s_drag.restored)
+        {
+            // _NET_WM_STATE's remove is 0, for the two atoms of the maximized state
+            const embed_u32 removed[5] = {0u, system->state_maximized_horizontal, system->state_maximized_vertical, 1u,
+                                          0u};
+            x11_client_message(system->display, x11_wire_screen(system->display)->root,
+                               X11_SUBSTRUCTURE_REDIRECT_MASK | X11_SUBSTRUCTURE_NOTIFY_MASK, system->window,
+                               system->state, removed);
+            s_drag.restored = 1;
+        }
+    }
+    else if (s_drag.direction == MOVERESIZE_MOVE)
+    {
+        // A window that comes out of its maximized state is narrower. The pointer stays at the same part of the length
+        // of the caption, as on Windows. Each move reads the width, as the window manager gives the new one late
+        const int held = s_drag.from_x - s_drag.x;
+        const int part = (s_drag.restored && (s_drag.width > 0))
+                             ? (held - (int)(((long long)held * (long long)system->width) / s_drag.width))
+                             : 0;
+        system->root_x = s_drag.x + s_drag.across + part;
+        system->root_y = s_drag.y + s_drag.down;
+        x11_configure_window(system->display, system->window, X11_CONFIG_X | X11_CONFIG_Y, system->root_x,
+                             system->root_y, 0u, 0u);
+    }
+    else
+    {
+        // the borders go round the window from its top left: 0 to 2 at the top, 3 right, 4 to 6 at the bottom, 7 left
+        const int top = s_drag.direction <= 2;
+        const int right = (s_drag.direction >= 2) && (s_drag.direction <= 4);
+        const int bottom = (s_drag.direction >= 4) && (s_drag.direction <= 6);
+        const int left = (s_drag.direction >= 6) || (s_drag.direction == 0);
+        const int wide = s_drag.width + (right ? s_drag.across : 0) - (left ? s_drag.across : 0);
+        const int high = s_drag.height + (bottom ? s_drag.down : 0) - (top ? s_drag.down : 0);
+        const int width = (wide < (int)POSITION_MIN_WIDTH) ? (int)POSITION_MIN_WIDTH : wide;
+        const int height = (high < (int)POSITION_MIN_HEIGHT) ? (int)POSITION_MIN_HEIGHT : high;
+        x11_configure_window(
+            system->display, system->window, X11_CONFIG_X | X11_CONFIG_Y | X11_CONFIG_WIDTH | X11_CONFIG_HEIGHT,
+            left ? (s_drag.x + s_drag.width - width) : s_drag.x, top ? (s_drag.y + s_drag.height - height) : s_drag.y,
+            (unsigned int)width, (unsigned int)height);
+    }
+    (void)x11_wire_flush(system->display);
+    system_drag_pointer_put();
+}
+
 // a press of a button given to the window. The left one moves or resizes the window on its caption and its borders.
 // The middle one and the right one go as presses, the right one with a menu, and the wheels go as notches
 EMBED_INLINE void system_button_press(const SystemX11Ctx *args)
@@ -893,6 +1002,12 @@ EMBED_INLINE void system_button_press(const SystemX11Ctx *args)
             EMBED_CALL(system_direction, SystemX11Ctx,
                        .hit = EMBED_CALL(args->system->events->hit, EachInputCfg, .context = args->system->context,
                                          .input = MOVED_INPUT(event->x, event->y)));
+        if ((direction >= 0) &&
+            EMBED_CALL(system_drag_begun, SystemX11Ctx, .system = args->system, .event = event, .direction = direction))
+        {
+            // the grab of the server on the press brings each move and the release to the window, inside it or not
+            return;
+        }
         if (direction >= 0)
         {
             EMBED_CALL(system_moveresize, SystemX11Ctx, .system = args->system, .root_x = event->root_x,
@@ -940,6 +1055,16 @@ EMBED_INLINE void system_button_press(const SystemX11Ctx *args)
 EMBED_INLINE void system_motion(const SystemX11Ctx *args)
 {
     const X11Event *const event = args->event;
+    if (s_drag.system == args->system)
+    {
+        if ((event->state & X11_BUTTON1_MASK) != 0u)
+        {
+            EMBED_CALL(system_dragged, SystemX11Ctx, .system = args->system, .event = event);
+            return;
+        }
+        // the button came up and no release came, as another program took the pointer
+        s_drag.system = EMBED_NULL;
+    }
     args->system->root_x = event->root_x - event->x;
     args->system->root_y = event->root_y - event->y;
     // The move of a locked pointer is no input: the motion of the mouse comes as raw input alone
@@ -1028,6 +1153,7 @@ static void system_event(const SystemX11Ctx *args)
         }
         break;
     case X11_UNMAP_NOTIFY:
+        s_drag.system = (s_drag.system == args->system) ? EMBED_NULL : s_drag.system;
         EMBED_CALL(args->system->events->displayed, CallbackCfgEachDisplayedCfg, .context = args->system->context,
                    .displayed = 0);
         break;
@@ -1038,8 +1164,9 @@ static void system_event(const SystemX11Ctx *args)
         EMBED_CALL(system_motion, SystemX11Ctx, .system = args->system, .event = event);
         break;
     case X11_LEAVE_NOTIFY:
-        // a grab's crossing is no leave: the pointer has not gone
-        if (event->mode == X11_NOTIFY_NORMAL)
+        // A grab's crossing is no leave: the pointer has not gone. In a drag the pointer can go off the window before
+        // the window follows it
+        if ((event->mode == X11_NOTIFY_NORMAL) && (s_drag.system != args->system))
         {
             EMBED_CALL(args->system->events->input, EachInputCfg, .context = args->system->context,
                        .input = LEFT_INPUT());
@@ -1074,6 +1201,14 @@ static void system_event(const SystemX11Ctx *args)
         EMBED_CALL(system_button_press, SystemX11Ctx, .system = args->system, .event = event);
         break;
     case X11_BUTTON_RELEASE:
+        if ((s_drag.system == args->system) && (event->detail == SYSTEM_BUTTON_1))
+        {
+            // the last place of the drag, and then the pointer is on the window again
+            EMBED_CALL(system_dragged, SystemX11Ctx, .system = args->system, .event = event);
+            s_drag.system = EMBED_NULL;
+            EMBED_CALL(system_motion, SystemX11Ctx, .system = args->system, .event = event);
+            break;
+        }
         // the server's grab on a press brings the release in from outside the window
         if ((event->detail == SYSTEM_BUTTON_1) || (event->detail == SYSTEM_BUTTON_2) ||
             (event->detail == SYSTEM_BUTTON_3))
@@ -1323,6 +1458,17 @@ EMBED_INLINE void system_window_init(const SystemX11Ctx *args)
     x11_free_pixmap(display, clear);
 }
 
+int x11_system_ready(void)
+{
+    X11Wire *const display = x11_wire_open();
+    if (display == EMBED_NULL)
+    {
+        return 0;
+    }
+    x11_wire_close(display);
+    return 1;
+}
+
 X11System *x11_system_open(const SystemPositionTitleCfg *args)
 {
     X11System *const system = system_record_take();
@@ -1523,6 +1669,7 @@ void x11_system_free(X11System *system)
         (void)kernel_close(system->wake_pipe[0]);
         (void)kernel_close(system->wake_pipe[1]);
     }
+    s_drag.system = (s_drag.system == system) ? EMBED_NULL : s_drag.system;
     system->taken = 0;
 }
 
@@ -1696,8 +1843,10 @@ int x11_system_scale(const X11System *system)
 // The own surface of a pointer on X11: an override-redirect window of 32-bit color with alpha over every window. Its
 // input shape is empty, and thus a press goes to the window under it. Its picture is the background of the window,
 // a pixmap that the server keeps and repaints the window from. Thus a picture crosses the connection only when it
-// changes, and a move is one request. The surfaces share one connection of their own. The record holds the window,
-// its colormap, the pixmap and its context, the picture size, and whether it shows or failed to open
+// changes, and a move is one request. The surfaces share one connection of their own.
+//
+// The record holds the window, its colormap, the pixmap and its context. Then come the size of the picture and its
+// place on the root, and whether it shows or failed to open
 typedef struct
 {
     X11Id window;
@@ -1706,6 +1855,8 @@ typedef struct
     X11Id context;
     unsigned int width;
     unsigned int height;
+    int x;
+    int y;
     int shown;
     int refused;
 } SystemPointer;
@@ -1800,6 +1951,26 @@ static void system_pointer_open(SystemPointer *pointer)
     x11_shape_cleared(s_pointer_display, s_pointer_shape, pointer->window, X11_SHAPE_INPUT);
 }
 
+static void system_drag_pointer_read(void)
+{
+    s_drag.pointer_x = s_pointers[0].x;
+    s_drag.pointer_y = s_pointers[0].y;
+}
+
+static void system_drag_pointer_put(void)
+{
+    SystemPointer *const pointer = &s_pointers[0];
+    if (!pointer->shown)
+    {
+        return;
+    }
+    pointer->x = s_drag.pointer_x + s_drag.across;
+    pointer->y = s_drag.pointer_y + s_drag.down;
+    x11_configure_window(s_pointer_display, pointer->window, X11_CONFIG_X | X11_CONFIG_Y, pointer->x, pointer->y, 0u,
+                         0u);
+    (void)x11_wire_flush(s_pointer_display);
+}
+
 void x11_system_pointer_put(const X11System *system, const SystemPointerCfg *args)
 {
     if (args->at >= SYSTEM_POINTERS)
@@ -1827,9 +1998,14 @@ void x11_system_pointer_put(const X11System *system, const SystemPointerCfg *arg
     }
     const int pictured = (args->picture != EMBED_NULL) && (args->width > 0u) && (args->height > 0u) &&
                          (args->width <= POINTER_PIXELS_MAX) && (args->height <= POINTER_PIXELS_MAX);
-    // the client's top left on the root is the window's own record, kept with no request to the server
-    const int x = args->x + ((system != EMBED_NULL) ? system->root_x : 0);
-    const int y = args->y + ((system != EMBED_NULL) ? system->root_y : 0);
+    // The window keeps the place of its top left on the root, with no request to the server. A frame in a drag puts the
+    // pointer again at its place before the drag. The drag has the true place
+    const int drags = (args->at == 0u) && (s_drag.system != EMBED_NULL);
+    const int x =
+        drags ? (s_drag.pointer_x + s_drag.across) : (args->x + ((system != EMBED_NULL) ? system->root_x : 0));
+    const int y = drags ? (s_drag.pointer_y + s_drag.down) : (args->y + ((system != EMBED_NULL) ? system->root_y : 0));
+    pointer->x = x;
+    pointer->y = y;
     if (pictured)
     {
         // the picture's pixels go to the pixmap as the visual's own words of color and alpha

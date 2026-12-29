@@ -13,7 +13,7 @@
 typedef struct X11System X11System;
 typedef struct WaylandSystem WaylandSystem;
 
-// The record of one window: the body's record that it names, the other being EMBED_NULL. `taken` is 1 while a
+// The record of one window. It names the record of its body, and the other one is EMBED_NULL. `taken` is 1 while a
 // window is on it
 struct System
 {
@@ -23,6 +23,8 @@ struct System
 };
 
 // The calls of the body of X11. Each takes its own record, and does what the call of system.h of the same name does
+// 1 where an X server answers
+int x11_system_ready(void);
 X11System *x11_system_open(const SystemPositionTitleCfg *args);
 X11System *x11_system_owner_open(const SystemPositionTitleCfg *args, X11System *owner);
 void x11_system_run(X11System *system);
@@ -46,8 +48,8 @@ void x11_system_display_max(const SystemWidthCfg *args);
 unsigned int x11_system_areas(const SystemAreasCfg *args);
 int x11_system_refresh_wait(void);
 
-// The calls of the body of Wayland, on its own record, as above. wayland_system_ready answers whether a compositor
-// answers on the environment's socket, which picks the body
+// The calls of the body of Wayland, on its own record, as above. The first call gives 1 where a compositor answers on
+// the socket of the environment, which picks the body
 int wayland_system_ready(void);
 WaylandSystem *wayland_system_open(const SystemPositionTitleCfg *args);
 WaylandSystem *wayland_system_owner_open(const SystemPositionTitleCfg *args, WaylandSystem *owner);

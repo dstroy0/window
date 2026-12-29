@@ -5,12 +5,20 @@
 // answers with what the window needs, the window speaks Wayland. Else it speaks X11, to XWayland under a Wayland
 // desktop or to Xorg under any other. An empty WAYLAND_DISPLAY thus runs the window through XWayland.
 //
+// A program that sets LINUX_SYSTEM_X11_FIRST to 1 speaks X11 where an X server answers, and Wayland else. A compositor
+// of Wayland moves a window itself, puts its own cursor over it, and takes no cursor of the window until the drag ends.
+// On X11 the window makes the drag, and its own pointer stays (x11_window.c).
+//
 // A window owned runs on its owner's body. The records of the windows that are at once and the body picked are this
 // file's own
 #if defined(__linux__)
 #include "linux_system.h"
 #include "memoria_operor/memoria_operor.h"
 #include "text/messages/messages.h"
+
+#if !defined(LINUX_SYSTEM_X11_FIRST)
+#define LINUX_SYSTEM_X11_FIRST 0
+#endif
 
 // the windows that are at once: the main one, Preferences' and the dialog's
 #define LINUX_SYSTEM_WINDOWS 3u
@@ -31,7 +39,8 @@ static int linux_body(void)
 {
     if (s_linux.body == LINUX_BODY_UNPICKED)
     {
-        s_linux.body = wayland_system_ready() ? LINUX_BODY_WAYLAND : LINUX_BODY_X11;
+        const int x11 = (LINUX_SYSTEM_X11_FIRST != 0) && x11_system_ready();
+        s_linux.body = (!x11 && wayland_system_ready()) ? LINUX_BODY_WAYLAND : LINUX_BODY_X11;
     }
     return s_linux.body;
 }

@@ -83,6 +83,7 @@ typedef embed_u32 X11Id;
 #define X11_LOCK_MASK 0x0002u
 #define X11_CONTROL_MASK 0x0004u
 #define X11_MOD1_MASK 0x0008u
+#define X11_BUTTON1_MASK 0x0100u
 
 // the bits of the values of a window that X11Attributes holds, as CreateWindow numbers them
 #define X11_CW_BACK_PIXMAP 0x00000001u
