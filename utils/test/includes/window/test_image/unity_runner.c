@@ -88,7 +88,7 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
   }
 #endif
   UnityBegin("utils/test/includes/window/test_image/test_image.c");
-  run_test(test_image_checks, "test_image_checks", 132);
+  run_test(test_image_checks, "test_image_checks", 150);
 
   return UNITY_END();
 }
