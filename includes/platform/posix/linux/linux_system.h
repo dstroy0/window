@@ -51,6 +51,9 @@ int x11_system_refresh_wait(void);
 // The calls of the body of Wayland, on its own record, as above. The first call gives 1 where a compositor answers on
 // the socket of the environment, which picks the body
 int wayland_system_ready(void);
+// Whether a compositor answers and one of its outputs has a scale over 1. The connection stays open for the window
+// where it is 1, and closes where it is 0
+int wayland_system_scaled(void);
 WaylandSystem *wayland_system_open(const SystemPositionTitleCfg *args);
 WaylandSystem *wayland_system_owner_open(const SystemPositionTitleCfg *args, WaylandSystem *owner);
 void wayland_system_run(WaylandSystem *system);

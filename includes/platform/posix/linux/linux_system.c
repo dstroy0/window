@@ -7,7 +7,9 @@
 //
 // A program that sets LINUX_SYSTEM_X11_FIRST to 1 speaks X11 where an X server answers, and Wayland else. A compositor
 // of Wayland moves a window itself, puts its own cursor over it, and takes no cursor of the window until the drag ends.
-// On X11 the window makes the drag, and its own pointer stays (x11_window.c).
+// On X11 the window makes the drag, and its own pointer stays (x11_window.c). Such a program still speaks Wayland where
+// an output has a scale over 1. The compositor stretches the pixels of an X11 window there, and its text and its
+// pointer go blocky.
 //
 // A window owned runs on its owner's body. The records of the windows that are at once and the body picked are this
 // file's own
@@ -39,7 +41,7 @@ static int linux_body(void)
 {
     if (s_linux.body == LINUX_BODY_UNPICKED)
     {
-        const int x11 = (LINUX_SYSTEM_X11_FIRST != 0) && x11_system_ready();
+        const int x11 = (LINUX_SYSTEM_X11_FIRST != 0) && x11_system_ready() && !wayland_system_scaled();
         s_linux.body = (!x11 && wayland_system_ready()) ? LINUX_BODY_WAYLAND : LINUX_BODY_X11;
     }
     return s_linux.body;

@@ -428,6 +428,25 @@ void wayland_system_display_max(const SystemWidthCfg *args)
     wayland_display_let_go();
 }
 
+int wayland_system_scaled(void)
+{
+    if (!wayland_system_ready())
+    {
+        return 0;
+    }
+    // wl_output rounds a scale such as 1.25 up to 2, and thus 1 says that nothing stretches a window
+    const WaylandDisplay *const display = wayland_display_take();
+    for (unsigned int at = 0u; at < display->output_count; at += 1u)
+    {
+        if (display->outputs[at].scale > 1)
+        {
+            return 1;
+        }
+    }
+    wayland_display_let_go();
+    return 0;
+}
+
 unsigned int wayland_system_areas(const SystemAreasCfg *args)
 {
     if (args->max == 0u)
