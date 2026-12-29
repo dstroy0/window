@@ -41,6 +41,11 @@ void window_image_draw(const WindowImageCfg *args)
     Color *const sample = row + source.width;
     const long long place_width = args->place.width;
     const long long place_height = args->place.height;
+    // A source as wide as its place gives each pixel its own, and thus the row reads its shown part alone. The division
+    // of each pixel costs more than the copy of it
+    const int same = wide == source.width;
+    // the shown rectangle is inside the place
+    const unsigned int first = same ? (unsigned int)(shown.x - args->place.x) : 0u;
     unsigned int read = 0xffffffffu;
     for (int line = shown.y; line < shown.y + shown.height; line += 1)
     {
@@ -50,12 +55,15 @@ void window_image_draw(const WindowImageCfg *args)
         if (from != read)
         {
             read = from;
-            if (!args->row(&(WindowImageRowCfg){
-                    .page = source.page, .x = source.x, .y = source.y + from, .width = source.width, .out = row}))
+            if (!args->row(&(WindowImageRowCfg){.page = source.page,
+                                                .x = source.x + first,
+                                                .y = source.y + from,
+                                                .width = same ? across : source.width,
+                                                .out = same ? sample : row}))
             {
                 break;
             }
-            for (unsigned int column = 0u; column < across; column += 1u)
+            for (unsigned int column = 0u; !same && (column < across); column += 1u)
             {
                 const long long inside = (long long)(shown.x - args->place.x) + (long long)column;
                 // a place inside the image maps to a pixel of its source row, below its width

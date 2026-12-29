@@ -89,6 +89,24 @@ static void steps_checked(void)
     }
 }
 
+// A place as wide as its source reads the shown part of each row alone. The left column and the top row of the place
+// are outside the target. Each row of the source fills two rows of the place
+static void same_checked(void)
+{
+    source_drawn((Rect){-1, -1, (int)SOURCE_WIDTH, 2 * (int)SOURCE_HEIGHT}, (WindowImageCfg){.smoothing = 0u});
+    unsigned int wrong = 0u;
+    for (unsigned int y = 0u; y < TARGET_HEIGHT; y += 1u)
+    {
+        for (unsigned int x = 0u; x < TARGET_WIDTH; x += 1u)
+        {
+            const int inside = (x < (SOURCE_WIDTH - 1u)) && (y < ((2u * SOURCE_HEIGHT) - 1u));
+            const Color right = inside ? s_source[(((y + 1u) / 2u) * SOURCE_WIDTH) + x + 1u] : 0u;
+            wrong += (s_target[(y * TARGET_WIDTH) + x] == right) ? 0u : 1u;
+        }
+    }
+    cli_check(wrong == 0u, "a place as wide as its source gives each pixel its own");
+}
+
 static void edges_checked(void)
 {
     source_drawn((Rect){0, 0, 40, 24}, (WindowImageCfg){.smoothing = RASTER_SMOOTHED(10u), .keeps_edges = 1});
@@ -134,6 +152,7 @@ void test_image_checks(void)
     (void)pool_made(POOL_BYTES);
     source_filled();
     steps_checked();
+    same_checked();
     edges_checked();
     means_checked();
     window_checks_ended();
