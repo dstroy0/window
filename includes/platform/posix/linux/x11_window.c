@@ -1534,11 +1534,17 @@ X11System *x11_system_owner_open(const SystemPositionTitleCfg *args, X11System *
 // same time, the two are one press with its repeat. Else the release goes first, and the event after it.
 //
 // A release that waits at the end goes last. The wait keeps the fields of the release, and no key event reads its
-// record
+// record.
+//
+// A mouse gives moves faster than a window draws, and each move draws a frame. The window thus takes the last one of
+// the moves that wait, as Windows gives a program one WM_MOUSEMOVE for them. A move waits for the event after it, and
+// a move with the same buttons and keys down takes its place. Any other event goes after the move
 static void system_events_taken(const SystemX11Ctx *args)
 {
     X11Event held = {0u};
     int holding = 0;
+    X11Event moved = {0u};
+    int moving = 0;
     while (!args->system->closed && (x11_wire_pending(args->system->display) > 0u))
     {
         X11Event event;
@@ -1552,12 +1558,22 @@ static void system_events_taken(const SystemX11Ctx *args)
         {
             EMBED_CALL(system_event, SystemX11Ctx, .system = args->system, .event = &held);
         }
+        const int motion = event.code == X11_MOTION_NOTIFY;
+        if (moving && !(motion && (event.window == moved.window) && (event.state == moved.state)))
+        {
+            EMBED_CALL(system_event, SystemX11Ctx, .system = args->system, .event = &moved);
+        }
+        moving = motion;
         holding = (event.code == X11_KEY_RELEASE);
-        if (holding)
+        if (moving)
+        {
+            moved = event;
+        }
+        else if (holding)
         {
             held = event;
         }
-        else
+        else if (!args->system->closed)
         {
             EMBED_CALL(system_event, SystemX11Ctx, .system = args->system, .event = &event, .repeat = repeat);
         }
@@ -1565,6 +1581,10 @@ static void system_events_taken(const SystemX11Ctx *args)
     if (holding && !args->system->closed)
     {
         EMBED_CALL(system_event, SystemX11Ctx, .system = args->system, .event = &held);
+    }
+    if (moving && !args->system->closed)
+    {
+        EMBED_CALL(system_event, SystemX11Ctx, .system = args->system, .event = &moved);
     }
 }
 
