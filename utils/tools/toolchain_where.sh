@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
-# SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
+# SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 
 # toolchain_where.sh, sourced by a script. `toolchain_where <tool> [program]` prints the path of a tool's program. It
 # looks on the PATH first, then in the folders of toolchain_folders.tsv. A script so runs a toolchain that is on the

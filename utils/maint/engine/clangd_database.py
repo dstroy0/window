@@ -1,5 +1,5 @@
 # window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
-# SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
+# SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 # The compilation database that clangd reads, at build/compile_commands.json. The .clangd file at the root of the
 # repository points clangd at it. The engine, its sims and its tests build through nvcc. clangd cannot read the
 # command lines of nvcc. Thus this script gives each source as clang parses it.
