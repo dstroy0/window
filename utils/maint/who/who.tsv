@@ -501,3 +501,4 @@ number	source
 0x01f4	deps/export/utils/test/includes/base/arith/prove/match_values.c
 0x01f5	deps/export/includes/platform/posix/linux/linux_clipboard_window.c
 0x01f6	includes/platform/posix/linux/wayland_clipboard.c
+0x01f7	deps/export/includes/text/file_paging/file_paging_table.c
