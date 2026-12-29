@@ -268,7 +268,7 @@ def cmd_cli_test(a):
             return None
         return library_archive(target + (("-" + a.sanitize) if a.sanitize else ""))
 
-    return harness_unity.run_suites(ROOT, a.names, library_built, a.sanitize)
+    return harness_unity.run_suites(ROOT, a.names or (harness_unity.own_names(ROOT) if a.own else []), library_built, a.sanitize)
 
 
 def coverage_env():
@@ -348,6 +348,7 @@ def register(sub):
     p = cli.add_parser("test", help="the CLI's Unity suites generated, built and run, every one where none is named")
     p.add_argument("names", nargs="*", help="suite names, the module of utils/test/src/ui/cli/unit/<module>/test_<module>")
     p.add_argument("--cases", default="", help="print what the generator registers in this suite and what it would skip")
+    p.add_argument("--own", action="store_true", help="where no suite is named, the suites of this repository alone, without those of its deps")
     p.add_argument("--sanitize", choices=("address", "thread", "undefined", "memory", "leak", "hwaddress"), default="", help="the suites built and run under this sanitizer, a report failing its suite")
     p.add_argument("--owners", action="store_true", help="each suite's end prints MMgr's owner table, every owner's bytes now and its peak")
     p.set_defaults(fn=cmd_cli_test)

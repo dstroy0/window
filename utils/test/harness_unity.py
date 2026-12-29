@@ -130,6 +130,11 @@ def suite_folders(root):
     return tuple(folder for folder in folders if os.path.isdir(os.path.join(root, folder)) or not os.path.isdir(deps))
 
 
+def own_names(root):
+    """The names of the suites that the repository of `root` has itself, without those of its deps."""
+    return [os.path.basename(folder)[len("test_"):] for folder in suite_dirs(root, [], (SUITES_FOUND,))]
+
+
 def generate_runner(root, suite_dir, unity, extension=".c", options=None):
     """Write suite_dir/unity_runner<extension> from the one source of the suite with that extension, .cu for a suite that nvcc
     compiles. The generator takes its options from `options`, a path from the top of the tree. Line ends are LF and the path is
