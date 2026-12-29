@@ -39,9 +39,11 @@ static void wayland_window_init(WaylandSystem *system, const SystemPositionTitle
     }
     if (wayland_request(wire, system->toplevel, XDG_TOPLEVEL_SET_MIN_SIZE))
     {
-        // the least size that the compositor drags the window to, as the X11 body asks it, in units
-        wayland_put_i32(wire, (embed_i32)POSITION_MIN_WIDTH);
-        wayland_put_i32(wire, (embed_i32)POSITION_MIN_HEIGHT);
+        // The least size that the compositor drags the window to, as the X11 body asks it, in units. A window owned
+        // goes no smaller than it opened, as on Windows
+        const int owned = system->owner != EMBED_NULL;
+        wayland_put_i32(wire, (embed_i32)(owned ? system->logical_width : POSITION_MIN_WIDTH));
+        wayland_put_i32(wire, (embed_i32)(owned ? system->logical_height : POSITION_MIN_HEIGHT));
         wayland_request_end(wire);
     }
     if ((system->owner != EMBED_NULL) && wayland_request(wire, system->toplevel, XDG_TOPLEVEL_SET_PARENT))

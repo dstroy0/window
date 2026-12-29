@@ -165,13 +165,15 @@ typedef struct
 } X11Screen;
 
 // One event, decoded. `code` has the top bit taken off, and `time` is the server's time of an input event, in
-// milliseconds. The fields that the code of the event does not carry are 0. `record` points at the whole record of the
-// event, `record_length` bytes. For a generic event, `body` points at the bytes after the first 32 of the record,
+// milliseconds. `sequence` is the low 16 bits of that of the last request that the server read before the event.
+// The fields that the code of the event does not carry are 0. `record` points at the whole record of the event,
+// `record_length` bytes. For a generic event, `body` points at the bytes after the first 32 of the record,
 // `body_length` of them [BORROWS: valid until the next call on the connection]
 typedef struct
 {
     unsigned int code;
     unsigned int detail;
+    unsigned int sequence;
     embed_u32 time;
     X11Id window;
     X11Id atom;
@@ -333,6 +335,9 @@ int x11_grab_pointer(X11Wire *wire, X11Id window, int owner_events, unsigned int
 void x11_ungrab_pointer(X11Wire *wire);
 // `x`, `y` of `from` as a place of `to`, into `to_x`, `to_y`: 1, or 0
 int x11_translate(X11Wire *wire, X11Id from, X11Id to, int x, int y, int *to_x, int *to_y);
+// The place of the pointer on the root window `root`: 1, or 0. `sequence` is that of the request. An event of a lower
+// `sequence` came before that place
+int x11_query_pointer(X11Wire *wire, X11Id root, int *root_x, int *root_y, unsigned int *sequence);
 // the pointer moved to `x`, `y` of `to`
 void x11_warp_pointer(X11Wire *wire, X11Id to, int x, int y);
 void x11_create_pixmap(X11Wire *wire, X11Id pixmap, X11Id drawable, unsigned int depth, unsigned int width,
@@ -377,10 +382,14 @@ unsigned int x11_randr_monitors(X11Wire *wire, unsigned int opcode, X11Id root, 
                                 unsigned int max);
 // XISelectEvents on `window` of the events of `event_mask`, one word of the types of XI 2, for `device`
 void x11_xi_select_events(X11Wire *wire, unsigned int opcode, X11Id window, unsigned int device, embed_u32 event_mask);
-// The raw value of the axis `axis` of a RawEvent of XI 2. The call reads it from the event's valuator mask and its
-// list of raw values, as wireToRawEvent of libXi reads them. Returns 1 with the value in `value`, or 0 where the event
-// has no such axis
-int x11_xi_raw_axis(const X11Event *event, unsigned int axis, double *value);
+// The value of the axis `axis` of a RawEvent of XI 2. The call reads it from the event's valuator mask and its lists of
+// values, as wireToRawEvent of libXi reads them. It is the raw value, or the one with the acceleration of the pointer
+// where `accelerated` is 1. Returns 1 with the value in `value`, or 0 where the event has no such axis
+int x11_xi_raw_axis(const X11Event *event, unsigned int axis, int accelerated, double *value);
+// the device that a RawEvent of XI 2 is for
+unsigned int x11_xi_raw_device(const X11Event *event);
+// XIQueryDevice of every device: the id of the first one with a name that starts with `name`, or 0 for none
+unsigned int x11_xi_device(X11Wire *wire, unsigned int opcode, const char *name);
 // SHAPE's Rectangles of no rectangle on `window` for `kind`, an empty region
 void x11_shape_cleared(X11Wire *wire, unsigned int opcode, X11Id window, unsigned int kind);
 // SHAPE's Rectangles of the `count` rectangles of `rectangles` on `window` for `kind`, set as the region of that kind.

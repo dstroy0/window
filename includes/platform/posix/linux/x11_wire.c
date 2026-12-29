@@ -477,6 +477,8 @@ static void x11_event_decoded(const unsigned char *record, unsigned int bytes, X
     EMBED_CALL(memor.set, MemoriaCfg, .dst = event, .val = 0, .bytes = EMBED_SIZEOF(*event));
     event->code = record[0] & 0x7fu;
     event->detail = record[1];
+    event->sequence =
+        (unsigned int)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = record + 2, .width = MMGR_ENDIAN_16);
     event->record = record;
     event->record_length = bytes;
     switch (event->code)

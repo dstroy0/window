@@ -5,11 +5,11 @@
 #ifndef X11_WIRE_INTERNAL_H
 #define X11_WIRE_INTERNAL_H
 
-#include "platform/posix/posix_kernel.h"
 #include "cellularum_laboro/cellularum_laboro.h"
 #include "embed_dispatch_layout.h"
 #include "endian/endian.h"
 #include "memoria_operor/memoria_operor.h"
+#include "platform/posix/posix_kernel.h"
 #include "x11_case_tables.h"
 #include "x11_wire.h"
 

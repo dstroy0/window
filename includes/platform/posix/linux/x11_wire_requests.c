@@ -443,6 +443,25 @@ int x11_translate(X11Wire *wire, X11Id from, X11Id to, int x, int y, int *to_x, 
     return 1;
 }
 
+int x11_query_pointer(X11Wire *wire, X11Id root, int *root_x, int *root_y, unsigned int *sequence)
+{
+    unsigned char head[32];
+    if (!x11_request(wire, 38u, 0u, 2ULL))
+    {
+        return 0;
+    }
+    x11_put32(wire, root);
+    // an event carries the low 16 bits of the sequence
+    *sequence = (unsigned int)(wire->sent & 0xffffULL);
+    if (!x11_reply(wire, wire->sent, head))
+    {
+        return 0;
+    }
+    *root_x = x11_i16(head + 16);
+    *root_y = x11_i16(head + 18);
+    return 1;
+}
+
 void x11_warp_pointer(X11Wire *wire, X11Id to, int x, int y)
 {
     if (!x11_request(wire, 41u, 0u, 6ULL))
@@ -874,7 +893,74 @@ void x11_xi_select_events(X11Wire *wire, unsigned int opcode, X11Id window, unsi
     x11_put32(wire, event_mask);
 }
 
-int x11_xi_raw_axis(const X11Event *event, unsigned int axis, double *value)
+// the bytes of the name of a device that x11_xi_device compares, whole words of 4
+#define X11_XI_NAME_MAX 64u
+
+unsigned int x11_xi_device(X11Wire *wire, unsigned int opcode, const char *name)
+{
+    // XIQueryDevice of XI2proto.h, minor 48: the header, then the device, 0 for every one, and two bytes of pad
+    unsigned char head[32];
+    if (!x11_request(wire, opcode, 48u, 2ULL))
+    {
+        return 0u;
+    }
+    x11_put32(wire, 0u);
+    if (!x11_reply(wire, wire->sent, head))
+    {
+        return 0u;
+    }
+    const unsigned int listed =
+        (unsigned int)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = head + 8, .width = MMGR_ENDIAN_16);
+    const embed_word length = cellul.len(&(CatenaFinitaCfg){.src = name, .cap = X11_XI_NAME_MAX});
+    unsigned int found = 0u;
+    for (unsigned int at = 0u; (at < listed) && (found == 0u); at += 1u)
+    {
+        // an xXIDeviceInfo: the id at 0, the count of its classes at 6 and the length of its name at 8
+        unsigned char info[12];
+        if (x11_reply_take(wire, info, EMBED_SIZEOF(info)) != EMBED_SIZEOF(info))
+        {
+            break;
+        }
+        const unsigned int classes =
+            (unsigned int)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = info + 6, .width = MMGR_ENDIAN_16);
+        const unsigned long long named =
+            (unsigned long long)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = info + 8, .width = MMGR_ENDIAN_16);
+        // the pad takes the name to a whole word
+        const unsigned long long padded = (named + 3ULL) & ~3ULL;
+        char start[X11_XI_NAME_MAX];
+        const unsigned long long kept = (padded < EMBED_SIZEOF(start)) ? padded : EMBED_SIZEOF(start);
+        (void)x11_reply_take(wire, start, kept);
+        (void)x11_reply_take(wire, EMBED_NULL, padded - kept);
+        if ((length <= named) && (length <= kept) &&
+            (memor.cmp(&(MemoriaCfg){.src = start, .other = name, .bytes = length}) == 0))
+        {
+            found = (unsigned int)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = info, .width = MMGR_ENDIAN_16);
+        }
+        for (unsigned int each = 0u; each < classes; each += 1u)
+        {
+            // an xXIAnyInfo: its length in words at 2, with these 8 bytes in it
+            unsigned char any[8];
+            if (x11_reply_take(wire, any, EMBED_SIZEOF(any)) != EMBED_SIZEOF(any))
+            {
+                break;
+            }
+            const unsigned long long bytes =
+                4ULL *
+                (unsigned long long)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = any + 2, .width = MMGR_ENDIAN_16);
+            (void)x11_reply_take(wire, EMBED_NULL, (bytes > EMBED_SIZEOF(any)) ? (bytes - EMBED_SIZEOF(any)) : 0ULL);
+        }
+    }
+    x11_reply_done(wire);
+    return found;
+}
+
+unsigned int x11_xi_raw_device(const X11Event *event)
+{
+    // the deviceid of xXIRawEvent is at 10, inside the 32 bytes that every event has
+    return (unsigned int)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = event->record + 10, .width = MMGR_ENDIAN_16);
+}
+
+int x11_xi_raw_axis(const X11Event *event, unsigned int axis, int accelerated, double *value)
 {
     // xXIRawEvent of XI2proto.h: 32 bytes, its valuators_len at 22, then the mask, the values and the raw values
     if ((event->code != X11_GENERIC_EVENT) || (event->record_length < 32u))
@@ -900,7 +986,7 @@ int x11_xi_raw_axis(const X11Event *event, unsigned int axis, double *value)
         before += (set && (bit < axis)) ? 1ULL : 0ULL;
     }
     // each FP3232 is an INT32 and a CARD32, 8 bytes, and the raw values follow the `bits` transformed ones
-    const unsigned long long at = 32ULL + mask_bytes + (8ULL * (bits + before));
+    const unsigned long long at = 32ULL + mask_bytes + (8ULL * ((accelerated ? 0ULL : bits) + before));
     if ((at + 8ULL) > event->record_length)
     {
         return 0;

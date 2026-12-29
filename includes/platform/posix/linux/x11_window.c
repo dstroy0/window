@@ -10,12 +10,12 @@
 // the screen is the only area. The records of the windows that are at once, and the words that carry their icon to the
 // system, are this file's own
 #if defined(__linux__)
-#include "base/callback_cfg/callback_cfg.h"
-#include "text/messages/messages.h"
 #include "../../../window/system.h"
 #include "../../../window/window_thread/window_thread_calls.h"
+#include "base/callback_cfg/callback_cfg.h"
 #include "cellularum_laboro/cellularum_laboro.h"
 #include "memoria_operor/memoria_operor.h"
+#include "text/messages/messages.h"
 
 #include "../../../window/xsettings/xsettings.h"
 #include "base/system_calls/system_calls.h"
@@ -94,6 +94,9 @@ struct X11System
     // 1 where the window manager decorates the window, View's System Title Bar. Its title bar then holds the controls
     // and its frame the border, and the window has no outline and no border of its own
     int decorated;
+    // the least sides that a drag gives the window
+    unsigned int least_width;
+    unsigned int least_height;
     unsigned int corner_radius;
     unsigned int shaped_width;
     unsigned int shaped_height;
@@ -121,10 +124,26 @@ typedef struct
     int across;
     int down;
     int restored;
+    // The motion of the mouse, which XWayland gives on a device of its own. XWayland makes the place of the pointer
+    // from the place of the window and the place of the pointer on it. In a drag the two change at different times, and
+    // the sum is wrong until the next motion. `mouse` is the id of the device, 0 for none, and `place` is the pointer
+    // on the root by the motions, inside `sides`. `measured` is 1 from the first motion, and `moved` is 1 where the
+    // window did not follow the last one yet. `sequence` is that of the request that read the first place
+    unsigned int mouse;
+    unsigned int input_opcode;
+    unsigned int sequence;
+    double place[2];
+    unsigned int sides[2];
+    int measured;
+    int moved;
 } SystemDrag;
 static SystemDrag s_drag;
 // the pixels that the pointer goes on the caption of a maximized window before the drag takes the window out of it
 #define SYSTEM_DRAG_SLACK 4
+// The version of the X input extension that the window asks for, 2.2. From 2.1 a client has the raw events while a
+// button is down too. The server refuses a client that asks for a lower version after a higher one
+#define SYSTEM_XI_MAJOR 2u
+#define SYSTEM_XI_MINOR 2u
 
 // The rows that one notch of the wheel scrolls. Then the Motif hints' flag that makes their decorations word count.
 // Then the decorations word that asks for all of them (MwmUtil.h of Motif). Last, the move and resize directions
@@ -518,7 +537,8 @@ EMBED_INLINE void system_append(const SystemX11Ctx *args)
 {
     X11System *const system = args->system;
     const Raster *const raster = args->raster;
-    if ((raster->pixels == EMBED_NULL) || (raster->width == 0u) || (raster->height == 0u))
+    // a window that closed has no pixmaps
+    if (system->closed || (raster->pixels == EMBED_NULL) || (raster->width == 0u) || (raster->height == 0u))
     {
         return;
     }
@@ -897,7 +917,7 @@ EMBED_INLINE void system_raw_read(const SystemX11Ctx *args)
     for (unsigned int at = 0u; at < 2u; at += 1u)
     {
         double value = 0.0;
-        moved[at] = x11_xi_raw_axis(args->event, at, &value) ? value : 0.0;
+        moved[at] = x11_xi_raw_axis(args->event, at, 0, &value) ? value : 0.0;
     }
     // a report's counts are a few hundred at most, far inside an int
     if ((moved[0] != 0.0) || (moved[1] != 0.0))
@@ -911,6 +931,71 @@ EMBED_INLINE void system_raw_read(const SystemX11Ctx *args)
 static void system_drag_pointer_read(void);
 // the surface of the pointer of the window put where the drag has the pointer
 static void system_drag_pointer_put(void);
+
+// The motion of the mouse asked of XWayland for the drag. A server that makes no device of that name knows the place of
+// the pointer itself. The drag then reads the place from the events of the window
+EMBED_INLINE void system_drag_mouse(const SystemX11Ctx *args)
+{
+    X11Wire *const display = args->system->display;
+    const X11Id root = x11_wire_screen(display)->root;
+    unsigned int event_base = 0u;
+    unsigned int error_base = 0u;
+    unsigned int major = 0u;
+    unsigned int minor = 0u;
+    if (!x11_query_extension(display, "XInputExtension", &s_drag.input_opcode, &event_base, &error_base) ||
+        !x11_xi_query_version(display, s_drag.input_opcode, SYSTEM_XI_MAJOR, SYSTEM_XI_MINOR, &major, &minor))
+    {
+        return;
+    }
+    const unsigned int mouse = x11_xi_device(display, s_drag.input_opcode, "xwayland-relative-pointer");
+    if ((mouse == 0u) || !x11_get_geometry(display, root, &s_drag.sides[0], &s_drag.sides[1]))
+    {
+        return;
+    }
+    x11_xi_select_events(display, s_drag.input_opcode, root, mouse, 1u << X11_XI_RAW_MOTION);
+    s_drag.mouse = mouse;
+    // the window did not move yet, and thus the server knows the place of the pointer
+    int x = 0;
+    int y = 0;
+    if (x11_query_pointer(display, root, &x, &y, &s_drag.sequence))
+    {
+        s_drag.place[0] = (double)x;
+        s_drag.place[1] = (double)y;
+    }
+}
+
+// The drag ended. The motion of the mouse goes to a client that asks for it, over its window or not. Thus the window
+// asks for it in a drag alone
+static void system_drag_ended(void)
+{
+    if ((s_drag.system != EMBED_NULL) && (s_drag.mouse != 0u))
+    {
+        X11Wire *const display = s_drag.system->display;
+        x11_xi_select_events(display, s_drag.input_opcode, x11_wire_screen(display)->root, s_drag.mouse, 0u);
+        (void)x11_wire_flush(display);
+    }
+    s_drag.system = EMBED_NULL;
+}
+
+// One motion of the mouse of a drag added to the place of the pointer. The desktop keeps the pointer on the root
+EMBED_INLINE void system_drag_moved(const SystemX11Ctx *args)
+{
+    // the two are 16 bits that wrap, and an event of a lower sequence is in the first place already
+    const unsigned int after = (args->event->sequence - s_drag.sequence) & 0xffffu;
+    if ((args->event->evtype != X11_XI_RAW_MOTION) || (after >= 0x8000u))
+    {
+        return;
+    }
+    for (unsigned int at = 0u; at < 2u; at += 1u)
+    {
+        double value = 0.0;
+        const double side = (double)s_drag.sides[at] - 1.0;
+        const double place = s_drag.place[at] + (x11_xi_raw_axis(args->event, at, 1, &value) ? value : 0.0);
+        s_drag.place[at] = (place < 0.0) ? 0.0 : ((place > side) ? side : place);
+    }
+    s_drag.measured = 1;
+    s_drag.moved = 1;
+}
 
 // The drag begun from the press `event` in `direction`. 1, or 0 where the window manager has to make it, as the frame
 // of a decorated window is not the window's own
@@ -931,16 +1016,20 @@ EMBED_INLINE int system_drag_begun(const SystemX11Ctx *args)
                           .width = (int)system->width,
                           .height = (int)system->height};
     system_drag_pointer_read();
+    EMBED_CALL(system_drag_mouse, SystemX11Ctx, .system = system);
     return 1;
 }
 
-// The window put where the pointer of `event` drags it. The place and the sides come from those at the press, and thus
+// The window put where the pointer drags it. The place of the pointer is that of `event`, or of the motion of the mouse
+// where the drag has it. The place and the sides come from those at the press, and thus
 // a move that comes late adds no error. A side stops at the least size of the window, and the side across from it stays
 EMBED_INLINE void system_dragged(const SystemX11Ctx *args)
 {
     X11System *const system = args->system;
-    s_drag.across = args->event->root_x - s_drag.from_x;
-    s_drag.down = args->event->root_y - s_drag.from_y;
+    // Explicit cast takes the whole pixel of a place inside the root
+    s_drag.across = (s_drag.measured ? (int)s_drag.place[0] : args->event->root_x) - s_drag.from_x;
+    s_drag.down = (s_drag.measured ? (int)s_drag.place[1] : args->event->root_y) - s_drag.from_y;
+    s_drag.moved = 0;
     const int gone = (s_drag.across > SYSTEM_DRAG_SLACK) || (s_drag.across < -SYSTEM_DRAG_SLACK) ||
                      (s_drag.down > SYSTEM_DRAG_SLACK) || (s_drag.down < -SYSTEM_DRAG_SLACK);
     if (system->maximized)
@@ -979,8 +1068,10 @@ EMBED_INLINE void system_dragged(const SystemX11Ctx *args)
         const int left = (s_drag.direction >= 6) || (s_drag.direction == 0);
         const int wide = s_drag.width + (right ? s_drag.across : 0) - (left ? s_drag.across : 0);
         const int high = s_drag.height + (bottom ? s_drag.down : 0) - (top ? s_drag.down : 0);
-        const int width = (wide < (int)POSITION_MIN_WIDTH) ? (int)POSITION_MIN_WIDTH : wide;
-        const int height = (high < (int)POSITION_MIN_HEIGHT) ? (int)POSITION_MIN_HEIGHT : high;
+        const int least_width = (int)system->least_width;
+        const int least_height = (int)system->least_height;
+        const int width = (wide < least_width) ? least_width : wide;
+        const int height = (high < least_height) ? least_height : high;
         x11_configure_window(
             system->display, system->window, X11_CONFIG_X | X11_CONFIG_Y | X11_CONFIG_WIDTH | X11_CONFIG_HEIGHT,
             left ? (s_drag.x + s_drag.width - width) : s_drag.x, top ? (s_drag.y + s_drag.height - height) : s_drag.y,
@@ -1059,11 +1150,14 @@ EMBED_INLINE void system_motion(const SystemX11Ctx *args)
     {
         if ((event->state & X11_BUTTON1_MASK) != 0u)
         {
-            EMBED_CALL(system_dragged, SystemX11Ctx, .system = args->system, .event = event);
+            if (!s_drag.measured)
+            {
+                EMBED_CALL(system_dragged, SystemX11Ctx, .system = args->system, .event = event);
+            }
             return;
         }
         // the button came up and no release came, as another program took the pointer
-        s_drag.system = EMBED_NULL;
+        system_drag_ended();
     }
     args->system->root_x = event->root_x - event->x;
     args->system->root_y = event->root_y - event->y;
@@ -1093,6 +1187,14 @@ static void system_event(const SystemX11Ctx *args)
     // the X input extension's events name no window: they are the mouse's raw motion
     if (event->code == X11_GENERIC_EVENT)
     {
+        // the window of the drag can be the one that this window owns, on the same connection
+        if ((s_drag.system != EMBED_NULL) && (s_drag.system->display == args->system->display) &&
+            (s_drag.mouse != 0u) && (event->extension == s_drag.input_opcode) &&
+            (x11_xi_raw_device(event) == s_drag.mouse))
+        {
+            EMBED_CALL(system_drag_moved, SystemX11Ctx, .event = event);
+            return;
+        }
         EMBED_CALL(system_raw_read, SystemX11Ctx, .system = args->system, .event = event);
         return;
     }
@@ -1153,7 +1255,10 @@ static void system_event(const SystemX11Ctx *args)
         }
         break;
     case X11_UNMAP_NOTIFY:
-        s_drag.system = (s_drag.system == args->system) ? EMBED_NULL : s_drag.system;
+        if (s_drag.system == args->system)
+        {
+            system_drag_ended();
+        }
         EMBED_CALL(args->system->events->displayed, CallbackCfgEachDisplayedCfg, .context = args->system->context,
                    .displayed = 0);
         break;
@@ -1205,7 +1310,7 @@ static void system_event(const SystemX11Ctx *args)
         {
             // the last place of the drag, and then the pointer is on the window again
             EMBED_CALL(system_dragged, SystemX11Ctx, .system = args->system, .event = event);
-            s_drag.system = EMBED_NULL;
+            system_drag_ended();
             EMBED_CALL(system_motion, SystemX11Ctx, .system = args->system, .event = event);
             break;
         }
@@ -1446,13 +1551,17 @@ EMBED_INLINE void system_window_init(const SystemX11Ctx *args)
         x11_change_property(display, args->system->window, X11_ATOM_WM_NAME, X11_ATOM_STRING, 8u, args->title,
                             title_length);
     }
-    // the least size that the window manager drags the window to, as XSetWMNormalHints writes PMinSize. That is the
-    // flags, four words of the old place and size, then the least width and height
+    // The least size that the window manager drags the window to, as XSetWMNormalHints writes PMinSize. That is the
+    // flags, four words of the old place and size, then the least width and height. A window owned goes no smaller than
+    // it opened, as on Windows
+    const int owned = args->system->owner != EMBED_NULL;
+    args->system->least_width = owned ? args->place->width : POSITION_MIN_WIDTH;
+    args->system->least_height = owned ? args->place->height : POSITION_MIN_HEIGHT;
     embed_u32 size_hints[SYSTEM_SIZE_HINTS_WORDS];
     memor.set(&(MemoriaCfg){.dst = size_hints, .val = 0, .bytes = EMBED_SIZEOF(size_hints)});
     size_hints[0] = SYSTEM_HINT_MIN_SIZE;
-    size_hints[5] = POSITION_MIN_WIDTH;
-    size_hints[6] = POSITION_MIN_HEIGHT;
+    size_hints[5] = args->system->least_width;
+    size_hints[6] = args->system->least_height;
     x11_change_property(display, args->system->window, X11_ATOM_WM_NORMAL_HINTS, X11_ATOM_WM_SIZE_HINTS, 32u,
                         size_hints, SYSTEM_SIZE_HINTS_WORDS);
     // The window shows its own pointer over all of its pixels, and its cursor has no pixels until the first put of that
@@ -1593,6 +1702,12 @@ static void system_events_taken(const SystemX11Ctx *args)
     {
         EMBED_CALL(system_event, SystemX11Ctx, .system = args->system, .event = &moved);
     }
+    // the window goes once for all the motions of the mouse that waited
+    if ((s_drag.system != EMBED_NULL) && (s_drag.system->display == args->system->display) && s_drag.moved &&
+        !s_drag.system->closed)
+    {
+        EMBED_CALL(system_dragged, SystemX11Ctx, .system = s_drag.system);
+    }
 }
 
 void x11_system_run(X11System *system)
@@ -1658,12 +1773,12 @@ int x11_system_pads(X11System *system, const SystemPadsCfg *args)
 
 void x11_system_close(X11System *system)
 {
-    system->closed = 1;
-    EMBED_CALL(linux_pads_off, LinuxPadsCfg, .context = system);
-    if (system->display == EMBED_NULL)
+    if (system->closed)
     {
         return;
     }
+    system->closed = 1;
+    EMBED_CALL(linux_pads_off, LinuxPadsCfg, .context = system);
     x11_free_gc(system->display, system->gc);
     if (system->frame_width != 0u)
     {
@@ -1679,14 +1794,10 @@ void x11_system_close(X11System *system)
     (void)x11_wire_flush(system->display);
     if (system->owner != EMBED_NULL)
     {
-        // the connection is the owner's and stays open
         system->owner->owned = EMBED_NULL;
     }
-    else
-    {
-        x11_wire_close(system->display);
-    }
-    system->display = EMBED_NULL;
+    // The connection stays open until the free. An input can close the window, and the program that gave the close goes
+    // on with its frame and its calls on the window
 }
 
 void x11_system_free(X11System *system)
@@ -1696,7 +1807,15 @@ void x11_system_free(X11System *system)
         (void)kernel_close(system->wake_pipe[0]);
         (void)kernel_close(system->wake_pipe[1]);
     }
-    s_drag.system = (s_drag.system == system) ? EMBED_NULL : s_drag.system;
+    if (s_drag.system == system)
+    {
+        system_drag_ended();
+    }
+    if (system->owner == EMBED_NULL)
+    {
+        x11_wire_close(system->display);
+    }
+    system->display = EMBED_NULL;
     system->taken = 0;
 }
 
@@ -1799,7 +1918,7 @@ void x11_system_act(X11System *system, unsigned int act)
         unsigned int minor = 0u;
         const int ready =
             x11_query_extension(display, "XInputExtension", &system->input_opcode, &event_base, &error_base) &&
-            x11_xi_query_version(display, system->input_opcode, 2u, 0u, &major, &minor);
+            x11_xi_query_version(display, system->input_opcode, SYSTEM_XI_MAJOR, SYSTEM_XI_MINOR, &major, &minor);
         if (ready)
         {
             x11_xi_select_events(display, system->input_opcode, root, X11_XI_ALL_MASTER_DEVICES,
