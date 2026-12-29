@@ -37,12 +37,17 @@ typedef struct BackgroundPaintCfg BackgroundPaintCfg;
 //
 // `next` is the raster that a paint off the window's thread draws into, while the window draws from `raster`. Its
 // pixels are EMBED_NULL where the ground has none, and then the ground draws on the window's thread. `painting` is 1
-// while a paint is out. The window's thread alone reads and writes it
+// while a paint is out. The window's thread alone reads and writes it.
+//
+// `hidden` is the area that the window covers with opaque pixels, empty for none. A draw leaves it out, and its pixels
+// then have no defined value. `raster_hidden` is the area that the drawing in `raster` left out
 typedef struct
 {
     Raster raster;
     Raster next;
     int painting;
+    Rect hidden;
+    Rect raster_hidden;
     embed_u32 lattice_index;
     unsigned int width;
     unsigned int height;
@@ -69,9 +74,9 @@ void background_pause(const BackgroundCfg *args);
 // Lays the lattice over a `width` by `height` window at `scale` and draws into `raster`, which the caller owns. Returns
 // 0 when the call could not position the lattice. The raster then holds the deep color alone. `raster_next` is the
 // ground's next raster at the same size, or EMBED_NULL for none. The caller owns it too. No paint is out during the
-// call.
+// call, and the ground has no hidden area after it.
 int background_layout(const BackgroundRasterCfg *args);
-// Draws the deep color and every dot at the clock's time.
+// Draws the deep color and every dot at the clock's time, except in the hidden area.
 void background_draw(const BackgroundRasterCfg *args);
 // Redraws when the clock reached `next_draw_ms`. Returns 1 when it drew.
 int background_tick(const BackgroundRasterCfg *args);
@@ -81,12 +86,13 @@ unsigned long long background_next_deadline_ms(const BackgroundClockCfg *args);
 unsigned long long background_elapsed_ms(const BackgroundClockCfg *args);
 // 1 where the clock reached `next_draw_ms` while the lattice has its place, the clock runs and no paint is out.
 int background_due(const BackgroundClockCfg *args);
-// The deep color `deep` and every dot at `elapsed_ms` of the clock, drawn into `next`. The result is the moment on the
-// clock at which the lattice next shows a change. The call reads only what the layout set, and writes only `next` and
-// the dots of the lattice. Thus a thread other than the window's can make it while the window draws from `raster`.
-// The window's thread then changes nothing that the layout set until the paint ends.
+// The deep color `deep` and every dot at `elapsed_ms` of the clock, drawn into `next`, except in the area `hidden`. The
+// result is the moment on the clock at which the lattice next shows a change. The call reads only what the layout set,
+// and writes only `next` and the dots of the lattice. Thus a thread other than the window's can make it while the
+// window draws from `raster`. The window's thread then changes nothing that the layout set until the paint ends.
 unsigned long long background_paint(const BackgroundPaintCfg *args);
-// The paint shown: `next` in place of `raster`, the moment `next_draw_ms` the next to draw at, and no paint out.
+// The paint shown: `next` in place of `raster`, the moment `next_draw_ms` the next to draw at, and no paint out. The
+// paint left out the area `hidden`.
 void background_shown(const BackgroundPaintCfg *args);
 struct BackgroundCfg
 {
@@ -119,6 +125,7 @@ struct BackgroundPaintCfg
     unsigned long long elapsed_ms;
     Color deep;
     unsigned long long next_draw_ms;
+    Rect hidden;
 };
 
 typedef struct

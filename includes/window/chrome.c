@@ -9,9 +9,16 @@
 #include "window_calls.h"
 #include "window_ground.h"
 
+// the most pixels along a side of a kept corner: the radius of the work at the largest scale fits
+#define CHROME_CORNER_MAX 24u
+#define CHROME_CORNERS 4u
+
 // The lattice's ground under the base. Then the base that the last whole frame put down, and whether it holds that
-// base. A frame of changes alone copies its part of the base from there, because the lattice and the grounds change
-// only with a whole frame.
+// base. A frame of changes alone copies its part of the base from there, because the grounds change only with a whole
+// frame. A step of the lattice goes into it at window_chrome_ground_step.
+//
+// Then the pixels of the view at each corner of the work, before the outline goes over them, and whether they are kept.
+// The outline there takes the lattice, and thus a step of the lattice draws it again over them.
 //
 // Then the beads of the tools of the bar and of the controls. A program has one chrome. Each call of this file reads
 // and writes them
@@ -20,19 +27,24 @@ typedef struct
     Background ground;
     Raster base_kept;
     int base_whole;
+    Color corner[CHROME_CORNERS][CHROME_CORNER_MAX * CHROME_CORNER_MAX];
+    int corners_kept;
     Buttons top_menu_buttons;
     Buttons controls_buttons;
 } ChromeState;
 
 static ChromeState s_chrome;
 
-// The chrome of a call, the raster that it draws on and the part of the raster that the call copies
+// The chrome of a call, the raster that it draws on and the part of the raster that the call copies. Then the frame and
+// the palette
 typedef struct
 {
     WindowChrome *chrome;
     const WindowChrome *chrome_read;
     Raster *raster;
     Rect part;
+    const WindowFrame *frame_read;
+    const Palette *palette;
 } ChromeCtx;
 
 // The ground's raster where it has the size of `raster`, else EMBED_NULL. The base then takes the deep color
@@ -92,6 +104,93 @@ EMBED_INLINE void chrome_base_retain(const ChromeCtx *args)
                             .src = raster->pixels,
                             .bytes = (embed_word)raster->width * raster->height * EMBED_SIZEOF(Color)});
     s_chrome.base_whole = 1;
+}
+
+// the covered area at the corner `at` of the work: top left, top right, bottom left or bottom right. It is empty where
+// the area does not reach the corner
+EMBED_INLINE Rect chrome_corner(const WindowFrame *frame, Rect covered, unsigned int at)
+{
+    // the radius is some pixels
+    const int side = (int)frame->radius;
+    const Rect work = frame->work;
+    const Rect square = {((at & 1u) != 0u) ? work.x + work.width - side : work.x,
+                         (at >= 2u) ? work.y + work.height - side : work.y, side, side};
+    return EMBED_CALL(raster_one.rect_intersect, RasterOneCfg, .one = square, .other = covered);
+}
+
+// The pixels of the view at the corners of the work in the part `part`, kept from `raster`. A whole frame keeps them
+// all, and a frame of changes then keeps its part alone
+static void chrome_corners_keep(const ChromeCtx *args)
+{
+    const Raster *const raster = args->raster;
+    const int whole = (args->raster->clip.width <= 0) || (args->raster->clip.height <= 0);
+    s_chrome.corners_kept = (whole || s_chrome.corners_kept) && (args->frame_read->radius <= CHROME_CORNER_MAX);
+    for (unsigned int at = 0u; s_chrome.corners_kept && (at < CHROME_CORNERS); at += 1u)
+    {
+        const Rect corner = chrome_corner(args->frame_read, args->chrome_read->covered, at);
+        const Rect on = EMBED_CALL(raster_one.rect_intersect, RasterOneCfg, .one = corner, .other = args->part);
+        for (int y = on.y; y < on.y + on.height; y += 1)
+        {
+            for (int x = on.x; x < on.x + on.width; x += 1)
+            {
+                s_chrome.corner[at][((unsigned int)(y - corner.y) * CHROME_CORNER_MAX) + (unsigned int)(x - corner.x)] =
+                    raster->pixels[((embed_word)y * raster->width) + (embed_word)x];
+            }
+        }
+    }
+}
+
+// The kept pixels of the view at the corners of the work, put back onto `raster` in the part `part`
+static void chrome_corners_put(const ChromeCtx *args)
+{
+    Raster *const raster = args->raster;
+    for (unsigned int at = 0u; at < CHROME_CORNERS; at += 1u)
+    {
+        const Rect corner = chrome_corner(args->frame_read, args->chrome_read->covered, at);
+        const Rect on = EMBED_CALL(raster_one.rect_intersect, RasterOneCfg, .one = corner, .other = args->part);
+        for (int y = on.y; y < on.y + on.height; y += 1)
+        {
+            for (int x = on.x; x < on.x + on.width; x += 1)
+            {
+                raster->pixels[((embed_word)y * raster->width) + (embed_word)x] =
+                    s_chrome
+                        .corner[at][((unsigned int)(y - corner.y) * CHROME_CORNER_MAX) + (unsigned int)(x - corner.x)];
+            }
+        }
+    }
+}
+
+// The area `part` set as the one that the paints of the lattice leave out, empty for none. Where the drawing on
+// show left out more, the ground draws again here, on the window's thread. A paint that is out ends first
+static void chrome_ground_hidden(const ChromeCtx *args)
+{
+    Background *const ground = &s_chrome.ground;
+    const Rect missing = ground->raster_hidden;
+    ground->hidden = args->part;
+    const Rect both = EMBED_CALL(raster_one.rect_intersect, RasterOneCfg, .one = missing, .other = args->part);
+    if (EMBED_CALL(glass_raster_rect.rect_empty, RasterRectCfg, .rect = missing) ||
+        ((both.x == missing.x) && (both.y == missing.y) && (both.width == missing.width) &&
+         (both.height == missing.height)))
+    {
+        return;
+    }
+    EMBED_CALL(window_ground.settled, WindowGroundCfg, .ground = ground);
+    EMBED_CALL(window_background_raster.draw, BackgroundRasterCfg, .background_fill = ground, .palette = args->palette,
+               .now_ms = clock_milliseconds());
+}
+
+// The area that the paints of the lattice leave out: the covered area without the rows of the corners of the work. The
+// outline takes the lattice at the corners. It is empty while a movement is on show, as the area then moves
+EMBED_INLINE Rect chrome_covered(const WindowChrome *chrome, const WindowFrame *frame)
+{
+    // the radius is some pixels
+    const int side = (int)frame->radius;
+    const Rect covered = chrome->covered;
+    if ((chrome->stage != EMBED_NULL) || (covered.width <= 0) || (covered.height <= 2 * side))
+    {
+        return (Rect){0, 0, 0, 0};
+    }
+    return (Rect){covered.x, covered.y + side, covered.width, covered.height - (2 * side)};
 }
 
 // whether a bead of the strip, the bar, the controls or `buttons_more_read` moves at `time_ms`
@@ -347,6 +446,80 @@ int window_chrome_ground_shown(const WindowChromeCfg *args)
     return EMBED_CALL(window_ground.shown, WindowGroundCfg, .ground = &s_chrome.ground);
 }
 
+// the corners of the panes of the bar, the strip and the status bar, rounded over the base on the raster
+static void chrome_panes_rounded(const WindowChromeCfg *args)
+{
+    WindowChrome *const chrome = args->chrome;
+    const WindowFrame *const frame = args->frame_read;
+    const Palette *const palette = args->palette;
+    Raster *const raster = args->raster;
+    // the table that the panes lie on: the lattice with the sheet's tint and grain. Each pane gets round corners on it
+    const Under table = EMBED_CALL(
+        glass_glass.table, GlassCfg,
+        .background_fill = EMBED_CALL(chrome_ground_read, ChromeCtx, .chrome_read = chrome, .raster = raster),
+        .color = palette->deep, .glass = palette->glass, .grain = palette->grain);
+    const Color pane = EMBED_CALL(glass_glass.pane_tint, GlassCfg, .glass = palette->glass);
+    EMBED_CALL(raster_rect_radius_background.pane, RasterRectRadiusBackgroundCfg, .raster = raster,
+               .background_fill = table, .rect = frame->top_menu_pane, .radius = frame->pane_radius, .inner = pane,
+               .corners_only = 1);
+    EMBED_CALL(raster_rect_radius_background.pane, RasterRectRadiusBackgroundCfg, .raster = raster,
+               .background_fill = table, .rect = frame->side_menu_pane, .radius = frame->pane_radius, .inner = pane,
+               .corners_only = 1);
+    EMBED_CALL(raster_rect_radius_background.pane, RasterRectRadiusBackgroundCfg, .raster = raster,
+               .background_fill = table, .rect = frame->status_pane, .radius = frame->pane_radius, .inner = pane,
+               .corners_only = 1);
+}
+
+unsigned int window_chrome_ground_step(const WindowChromeCfg *args)
+{
+    WindowChrome *const chrome = args->chrome;
+    const WindowFrame *const frame = args->frame_read;
+    const Rect covered = chrome->covered;
+    if (args->work_hidden || (chrome->stage != EMBED_NULL) || !s_chrome.corners_kept ||
+        EMBED_CALL(glass_raster_rect.rect_empty, RasterRectCfg, .rect = covered) ||
+        !EMBED_CALL(chrome_retained_fits, ChromeCtx, .chrome_read = chrome, .raster = args->raster))
+    {
+        return 0u;
+    }
+    chrome_ground_hidden(&(ChromeCtx){.part = chrome_covered(chrome, frame), .palette = args->palette});
+    // the size of the frame and the radius are pixels, well inside an int
+    const int width = (int)frame->width;
+    const int height = (int)frame->height;
+    const int side = (int)frame->radius;
+    const int foot = covered.y + covered.height;
+    const int end = covered.x + covered.width;
+    const Rect about[WINDOW_CHROME_GROUND_PARTS] = {{0, 0, width, covered.y},
+                                                    {0, covered.y, covered.x, covered.height},
+                                                    {end, covered.y, width - end, covered.height},
+                                                    {0, foot, width, height - foot}};
+    const Raster *const background_fill =
+        EMBED_CALL(chrome_ground_read, ChromeCtx, .chrome_read = chrome, .raster = args->raster);
+    unsigned int count = 0u;
+    for (unsigned int at = 0u; at < WINDOW_CHROME_GROUND_PARTS; at += 1u)
+    {
+        const Rect part = about[at];
+        if (EMBED_CALL(glass_raster_rect.rect_empty, RasterRectCfg, .rect = part))
+        {
+            continue;
+        }
+        s_chrome.base_kept.clip = part;
+        EMBED_CALL(base_raster.draw, BaseRasterCfg, .base_read = &chrome->base, .raster = &s_chrome.base_kept,
+                   .background_fill = background_fill, .color = args->palette->deep);
+        EMBED_CALL(chrome_base_copy, ChromeCtx, .raster = args->raster, .part = part);
+        // the rows of the corners of the work show with the part over them or under them
+        const int over = at == 0u;
+        const int under = at == WINDOW_CHROME_GROUND_PARTS - 1u;
+        args->parts_out[count] =
+            (Rect){part.x, under ? part.y - side : part.y, part.width, part.height + ((over || under) ? side : 0)};
+        count += 1u;
+    }
+    s_chrome.base_kept.clip = (Rect){0, 0, 0, 0};
+    chrome_corners_put(
+        &(ChromeCtx){.raster = args->raster, .part = covered, .frame_read = frame, .chrome_read = chrome});
+    chrome_panes_rounded(args);
+    return count;
+}
+
 unsigned int window_chrome_tick(const WindowChromeCfg *args)
 {
     WindowChrome *const chrome = args->chrome;
@@ -442,6 +615,7 @@ int window_chrome_ground(const WindowChromeCfg *args)
     }
     if (stage != EMBED_NULL)
     {
+        chrome_ground_hidden(&(ChromeCtx){.palette = palette});
         EMBED_CALL(base_frame.paint, BaseFrameCfg, .base = &chrome->base, .palette = palette);
         EMBED_CALL(base_raster.map_draw, BaseRasterCfg, .base_read = &chrome->base, .map = &stage->map,
                    .raster = raster, .background_fill = background_fill, .color = palette->deep);
@@ -460,6 +634,8 @@ int window_chrome_ground(const WindowChromeCfg *args)
     }
     (void)EMBED_CALL(base_frame.layout, BaseFrameCfg, .base = &chrome->base, .frame = based, .palette = palette,
                      .controls_steady = frame->controls_pane_share >= FIXED_ONE);
+    chrome_ground_hidden(
+        &(ChromeCtx){.part = view_displayed ? chrome_covered(chrome, frame) : (Rect){0, 0, 0, 0}, .palette = palette});
     EMBED_CALL(base_raster.draw, BaseRasterCfg, .base_read = &chrome->base, .raster = raster,
                .background_fill = background_fill, .color = palette->deep);
     return 1;
@@ -467,31 +643,13 @@ int window_chrome_ground(const WindowChromeCfg *args)
 
 void window_chrome_panes(const WindowChromeCfg *args)
 {
-    WindowChrome *const chrome = args->chrome;
-    const WindowFrame *const frame = args->frame_read;
-    const Palette *const palette = args->palette;
-    Raster *const raster = args->raster;
-    const Rect clip = raster->clip;
+    const Rect clip = args->raster->clip;
     if ((clip.width <= 0) || (clip.height <= 0))
     {
         // the base of a whole frame stays for the frames of changes alone after it
-        EMBED_CALL(chrome_base_retain, ChromeCtx, .raster = raster);
+        EMBED_CALL(chrome_base_retain, ChromeCtx, .raster = args->raster);
     }
-    // the table that the panes lie on: the lattice with the sheet's tint and grain. Each pane gets round corners on it
-    const Under table = EMBED_CALL(
-        glass_glass.table, GlassCfg,
-        .background_fill = EMBED_CALL(chrome_ground_read, ChromeCtx, .chrome_read = chrome, .raster = raster),
-        .color = palette->deep, .glass = palette->glass, .grain = palette->grain);
-    const Color pane = EMBED_CALL(glass_glass.pane_tint, GlassCfg, .glass = palette->glass);
-    EMBED_CALL(raster_rect_radius_background.pane, RasterRectRadiusBackgroundCfg, .raster = raster,
-               .background_fill = table, .rect = frame->top_menu_pane, .radius = frame->pane_radius, .inner = pane,
-               .corners_only = 1);
-    EMBED_CALL(raster_rect_radius_background.pane, RasterRectRadiusBackgroundCfg, .raster = raster,
-               .background_fill = table, .rect = frame->side_menu_pane, .radius = frame->pane_radius, .inner = pane,
-               .corners_only = 1);
-    EMBED_CALL(raster_rect_radius_background.pane, RasterRectRadiusBackgroundCfg, .raster = raster,
-               .background_fill = table, .rect = frame->status_pane, .radius = frame->pane_radius, .inner = pane,
-               .corners_only = 1);
+    chrome_panes_rounded(args);
 }
 
 void window_chrome_parts(const WindowChromeCfg *args)
@@ -533,6 +691,7 @@ void window_chrome_parts(const WindowChromeCfg *args)
     // a raster's sides are far inside what an int holds
     const Rect bounds = {0, 0, (int)raster->width, (int)raster->height};
     const Rect whole = clipped ? clip : bounds;
+    chrome_corners_keep(&(ChromeCtx){.raster = raster, .part = whole, .frame_read = frame, .chrome_read = chrome});
     for (unsigned int hole = 0u; base_fits && view_displayed && (hole < count); hole += 1u)
     {
         const Rect part =

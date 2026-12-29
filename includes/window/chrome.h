@@ -35,6 +35,9 @@ typedef struct WindowChromeCfg WindowChromeCfg;
 // switch of the View menu and its setting.
 //
 // Then whether the system draws the title bar, its controls and the border.
+// Then the area of the work that the program fills with opaque pixels in each frame, empty for none. The paints of the
+// lattice leave it out, and a step of the lattice draws round it. A program that sets it reads the rasters of the
+// lattice through the chrome alone.
 // Last, the control pressed for the system to act on, HIT_CLIENT for none
 typedef struct
 {
@@ -57,8 +60,12 @@ typedef struct
     int autohide_wanted;
     int strip_edge;
     int system_title;
+    Rect covered;
     unsigned int pressed;
 } WindowChrome;
+
+// the most parts of a window that a step of the lattice changes
+#define WINDOW_CHROME_GROUND_PARTS 4u
 
 // What a tick or a move of the pointer gives back, as bits. The window owes a frame. The claim, the side or the panel
 // moves. The slides came to rest at this tick, and the view takes its size again. The side pane's waits ended, and the
@@ -104,6 +111,14 @@ void window_chrome_motion(const WindowChromeCfg *args);
 void window_chrome_shown(const WindowChromeCfg *args);
 // The paint of the lattice's ground shown where it ended. 1 where it showed, and the window then owes a frame
 int window_chrome_ground_shown(const WindowChromeCfg *args);
+// A step of the lattice on `raster`, which holds the last frame. The ground of the four sides about the covered area
+// goes on it again. The pixels that the view had at the corners of the work go on too, and then the corners of the
+// panes. The view does not draw. The program then draws the parts of the chrome, and shows the parts of the window that
+// changed.
+//
+// Those go into `parts_out`, and the result is their count, at most WINDOW_CHROME_GROUND_PARTS. It is 0 where the
+// window owes a whole frame: the program covers no area, a movement is on show, or no whole frame came before
+unsigned int window_chrome_ground_step(const WindowChromeCfg *args);
 // One tick at the menu's state `menu_open`: the claim, the side's waits, the ground and the beads. The
 // beads of `buttons_more_read` move with those of the chrome. The bits of WINDOW_CHROME_OWED and the rest
 unsigned int window_chrome_tick(const WindowChromeCfg *args);
@@ -169,6 +184,7 @@ struct WindowChromeCfg
     ViewHits *hits;
     const ViewHits *hits_read;
     unsigned long long *deadlines_out;
+    Rect *parts_out;
     unsigned int width;
     unsigned int height;
     int scale;
@@ -250,10 +266,12 @@ EMBED_TABLE_STORAGE WindowChromeTopMenuNs window_chrome_top_menu EMBED_UNUSED = 
 typedef struct
 {
     int (*shown)(const WindowChromeCfg *args);
+    unsigned int (*step)(const WindowChromeCfg *args);
 } WindowChromeGroundNs;
-EMBED_TABLE_LAYOUT(WindowChromeGroundNs, shown);
+EMBED_TABLE_LAYOUT(WindowChromeGroundNs, shown, step);
 EMBED_TABLE_STORAGE WindowChromeGroundNs window_chrome_ground_table EMBED_UNUSED = {
     .shown = window_chrome_ground_shown,
+    .step = window_chrome_ground_step,
 };
 
 #endif

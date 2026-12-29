@@ -21,7 +21,7 @@
 #define WINDOW_GROUND_PAINTED 3u
 
 // One paint: its ground, and the moment on the ground's clock and the deep color that it draws at. Then the moment that
-// it gives for the next draw, and the stage of the paint
+// it gives for the next draw, and the stage of the paint. Last, the area that it leaves out
 typedef struct
 {
     Background *ground;
@@ -29,6 +29,7 @@ typedef struct
     Color deep;
     unsigned long long next_draw_ms;
     unsigned int stage;
+    Rect hidden;
 } WindowGroundPaint;
 
 // The paints, and 1 once a paint started the worker. Only a job of the ring reads and writes them. The worker waits on
@@ -121,7 +122,7 @@ static void window_ground_shown_job(void *context)
     if (job->result != 0u)
     {
         job->paint = *record;
-        *record = (WindowGroundPaint){EMBED_NULL, 0ULL, 0u, 0ULL, WINDOW_GROUND_NONE};
+        *record = (WindowGroundPaint){EMBED_NULL, 0ULL, 0u, 0ULL, WINDOW_GROUND_NONE, {0, 0, 0, 0}};
     }
 }
 
@@ -134,7 +135,7 @@ static void window_ground_settled_job(void *context)
     job->result = (record == EMBED_NULL) || (record->stage != WINDOW_GROUND_PAINTING);
     if ((record != EMBED_NULL) && (job->result != 0u))
     {
-        *record = (WindowGroundPaint){EMBED_NULL, 0ULL, 0u, 0ULL, WINDOW_GROUND_NONE};
+        *record = (WindowGroundPaint){EMBED_NULL, 0ULL, 0u, 0ULL, WINDOW_GROUND_NONE, {0, 0, 0, 0}};
     }
 }
 
@@ -153,7 +154,7 @@ static void window_ground_work(void *context)
     for (;;)
     {
         const unsigned int seen = EMBED_CALL(wake_internal.wake_read, WakeCtx, .wake = &s_ground_asked);
-        WindowGroundJob job = {{EMBED_NULL, 0ULL, 0u, 0ULL, WINDOW_GROUND_NONE}, 0u, 0};
+        WindowGroundJob job = {{EMBED_NULL, 0ULL, 0u, 0ULL, WINDOW_GROUND_NONE, {0, 0, 0, 0}}, 0u, 0};
         job_ring_run(&s_ground_jobs, window_ground_taken_job, &job);
         if (job.result == 0u)
         {
@@ -162,7 +163,7 @@ static void window_ground_work(void *context)
         }
         job.paint.next_draw_ms =
             EMBED_CALL(background_paint_table.paint, BackgroundPaintCfg, .background_fill = job.paint.ground,
-                       .elapsed_ms = job.paint.elapsed_ms, .deep = job.paint.deep);
+                       .elapsed_ms = job.paint.elapsed_ms, .deep = job.paint.deep, .hidden = job.paint.hidden);
         job_ring_run(&s_ground_jobs, window_ground_ended_job, &job);
         EMBED_CALL(wake_internal.wake_all, WakeCtx, .wake = &s_ground_painted);
         if (s_ground_woken != EMBED_NULL)
@@ -190,10 +191,11 @@ int window_ground_tick(const WindowGroundCfg *args)
     {
         return 0;
     }
-    WindowGroundJob job = {{ground, 0ULL, 0u, 0ULL, WINDOW_GROUND_NONE}, 0u, 0};
+    WindowGroundJob job = {{ground, 0ULL, 0u, 0ULL, WINDOW_GROUND_NONE, {0, 0, 0, 0}}, 0u, 0};
     job.paint.elapsed_ms =
         EMBED_CALL(background_clock.elapsed_ms, BackgroundClockCfg, .background_fill = ground, .now_ms = now_ms);
     job.paint.deep = args->palette->deep;
+    job.paint.hidden = ground->hidden;
     job_ring_run(&s_ground_jobs, window_ground_asked_job, &job);
     if (job.result == 0u)
     {
@@ -209,9 +211,10 @@ int window_ground_tick(const WindowGroundCfg *args)
             job_ring_run(&s_ground_jobs, window_ground_unstarted_job, EMBED_NULL);
             job_ring_run(&s_ground_jobs, window_ground_settled_job, &job);
             EMBED_CALL(background_paint_table.shown, BackgroundPaintCfg, .background_fill = ground,
-                       .next_draw_ms =
-                           EMBED_CALL(background_paint_table.paint, BackgroundPaintCfg, .background_fill = ground,
-                                      .elapsed_ms = job.paint.elapsed_ms, .deep = job.paint.deep));
+                       .next_draw_ms = EMBED_CALL(background_paint_table.paint, BackgroundPaintCfg,
+                                                  .background_fill = ground, .elapsed_ms = job.paint.elapsed_ms,
+                                                  .deep = job.paint.deep, .hidden = ground->hidden),
+                       .hidden = ground->hidden);
             return 1;
         }
     }
@@ -226,14 +229,14 @@ int window_ground_shown(const WindowGroundCfg *args)
     {
         return 0;
     }
-    WindowGroundJob job = {{ground, 0ULL, 0u, 0ULL, WINDOW_GROUND_NONE}, 0u, 0};
+    WindowGroundJob job = {{ground, 0ULL, 0u, 0ULL, WINDOW_GROUND_NONE, {0, 0, 0, 0}}, 0u, 0};
     job_ring_run(&s_ground_jobs, window_ground_shown_job, &job);
     if (job.result == 0u)
     {
         return 0;
     }
     EMBED_CALL(background_paint_table.shown, BackgroundPaintCfg, .background_fill = ground,
-               .next_draw_ms = job.paint.next_draw_ms);
+               .next_draw_ms = job.paint.next_draw_ms, .hidden = job.paint.hidden);
     return 1;
 }
 
@@ -247,7 +250,7 @@ void window_ground_settled(const WindowGroundCfg *args)
     for (;;)
     {
         const unsigned int seen = EMBED_CALL(wake_internal.wake_read, WakeCtx, .wake = &s_ground_painted);
-        WindowGroundJob job = {{ground, 0ULL, 0u, 0ULL, WINDOW_GROUND_NONE}, 0u, 0};
+        WindowGroundJob job = {{ground, 0ULL, 0u, 0ULL, WINDOW_GROUND_NONE, {0, 0, 0, 0}}, 0u, 0};
         job_ring_run(&s_ground_jobs, window_ground_settled_job, &job);
         if (job.result != 0u)
         {

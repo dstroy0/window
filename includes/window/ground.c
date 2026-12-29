@@ -177,6 +177,7 @@ int background_layout(const BackgroundRasterCfg *args)
     args->background_fill->width = args->width;
     args->background_fill->height = args->height;
     args->background_fill->scale = args->scale;
+    args->background_fill->hidden = (Rect){0, 0, 0, 0};
     EMBED_CALL(background_shade, GroundCtx, .background_fill = args->background_fill, .palette = args->palette);
     background_stamped(args->background_fill);
     if (args->raster_next != EMBED_NULL)
@@ -195,11 +196,35 @@ int background_layout(const BackgroundRasterCfg *args)
     return args->background_fill->positioned;
 }
 
-// The deep color `deep` and every dot at `elapsed_ms` of the ground's clock, drawn into `raster`. The result is the
-// moment on the clock at which the lattice next shows a change. The call reads only what the layout set, and writes
-// only the raster and the lattice's dots
+// `raster` filled with the deep color `deep`, except in the area `hidden`: the rows over it, the rows under it, and the
+// columns at its two sides
+static void background_filled(Raster *raster, Color deep, Rect hidden)
+{
+    // a raster's sides are far inside what an int represents
+    const int width = (int)raster->width;
+    const int height = (int)raster->height;
+    const int foot = hidden.y + hidden.height;
+    const int end = hidden.x + hidden.width;
+    const int empty = EMBED_CALL(glass_raster_rect.rect_empty, RasterRectCfg, .rect = hidden);
+    const Rect sides[4] = {{0, 0, width, empty ? height : hidden.y},
+                           {0, foot, width, height - foot},
+                           {0, hidden.y, hidden.x, hidden.height},
+                           {end, hidden.y, width - end, hidden.height}};
+    for (unsigned int side = 0u; side < (empty ? 1u : 4u); side += 1u)
+    {
+        if (!EMBED_CALL(glass_raster_rect.rect_empty, RasterRectCfg, .rect = sides[side]))
+        {
+            EMBED_CALL(raster_rect_color.fill, RasterRectColorCfg, .raster = raster, .rect = sides[side],
+                       .color = deep);
+        }
+    }
+}
+
+// The deep color `deep` and every dot at `elapsed_ms` of the ground's clock, drawn into `raster`, except in the area
+// `hidden`. The result is the moment on the clock at which the lattice next shows a change. The call reads only what
+// the layout set, and writes only the raster and the lattice's dots
 static unsigned long long background_painted(const Background *background_fill, Raster *raster,
-                                             unsigned long long elapsed_ms, Color deep)
+                                             unsigned long long elapsed_ms, Color deep, Rect hidden)
 {
     // the lattice's own time, the window's clock divided by LATTICE_SLOWING
     const double seconds = (double)elapsed_ms / (1000.0 * LATTICE_SLOWING);
@@ -211,8 +236,7 @@ static unsigned long long background_painted(const Background *background_fill, 
                                 .val = 0,
                                 .bytes = (unsigned long long)raster->width * raster->height * EMBED_SIZEOF(Color)});
     }
-    EMBED_CALL(raster_rect_color.fill, RasterRectColorCfg, .raster = raster,
-               .rect = (Rect){0, 0, (int)raster->width, (int)raster->height}, .color = deep);
+    background_filled(raster, deep, hidden);
     // a moment within one loop of the lattice, in whole milliseconds of the window's clock, fits
     const unsigned long long next_draw_ms =
         (unsigned long long)(lattice_displayed_after(seconds, seconds) * 1000.0 * LATTICE_SLOWING);
@@ -239,6 +263,14 @@ static unsigned long long background_painted(const Background *background_fill, 
         const unsigned int across = background_step(dot->across * scale, &column);
         const unsigned int down = background_step(dot->down * scale, &row);
         const float radius = dot->radius * scale;
+        // A dot whose pixels all lie in the hidden area does not draw. The pixels of a dot lie within its radius of its
+        // center. The center is less than two pixels from the column and the row. The radius is some pixels
+        const int reach = (int)radius + 2;
+        if ((column - reach >= hidden.x) && (column + reach < hidden.x + hidden.width) && (row - reach >= hidden.y) &&
+            (row + reach < hidden.y + hidden.height))
+        {
+            continue;
+        }
         if (!background_fill->stamped)
         {
             // the dot at its place, the same pixels that its stamp gives. A step and a pixel on the raster are whole
@@ -264,7 +296,8 @@ void background_draw(const BackgroundRasterCfg *args)
         background_painted(background_fill, &background_fill->raster,
                            EMBED_CALL(background_clock.elapsed_ms, BackgroundClockCfg,
                                       .background_fill = background_fill, .now_ms = args->now_ms),
-                           args->palette->deep);
+                           args->palette->deep, background_fill->hidden);
+    background_fill->raster_hidden = background_fill->hidden;
     background_fill->frames += 1u;
 }
 
@@ -289,7 +322,8 @@ int background_tick(const BackgroundRasterCfg *args)
 
 unsigned long long background_paint(const BackgroundPaintCfg *args)
 {
-    return background_painted(args->background_fill, &args->background_fill->next, args->elapsed_ms, args->deep);
+    return background_painted(args->background_fill, &args->background_fill->next, args->elapsed_ms, args->deep,
+                              args->hidden);
 }
 
 void background_shown(const BackgroundPaintCfg *args)
@@ -298,6 +332,7 @@ void background_shown(const BackgroundPaintCfg *args)
     const Raster shown = background_fill->next;
     background_fill->next = background_fill->raster;
     background_fill->raster = shown;
+    background_fill->raster_hidden = args->hidden;
     background_fill->next_draw_ms = args->next_draw_ms;
     background_fill->frames += 1u;
     background_fill->painting = 0;
