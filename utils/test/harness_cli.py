@@ -228,15 +228,21 @@ def library_archive(folder):
     return os.path.join(ROOT, "build", "cli", folder, "lib" + harness_unity.program_name(ROOT, "cli") + ".a")
 
 
-def suite_library_built(target, env):
+def suite_library_built(target, env, suffix=""):
     """The library of the suites of a repository with no command line, built through the support of export. Its path, or None
-    where the build failed."""
+    where the build failed. `suffix` ends the folder of the library."""
     script = os.path.join(harness_unity.support_folder(ROOT), "suite_library.sh").replace("\\", "/")
     code = streamed([bash(), script, "."], env=env)
     if code != 0:
         print("the build of the suites' library ended with %d" % code, flush=True)
         return None
-    return os.path.join(ROOT, "build", "suites", target, "libsuites.a")
+    return os.path.join(ROOT, "build", "suites", target + suffix, "libsuites.a")
+
+
+def own_or_named(a):
+    """The names of the suites that the call asks for: those named, else with `--own` those of this repository alone. An
+    empty list asks for every suite."""
+    return a.names or (harness_unity.own_names(ROOT) if a.own else [])
 
 
 def cmd_cli_test(a):
@@ -268,7 +274,7 @@ def cmd_cli_test(a):
             return None
         return library_archive(target + (("-" + a.sanitize) if a.sanitize else ""))
 
-    return harness_unity.run_suites(ROOT, a.names or (harness_unity.own_names(ROOT) if a.own else []), library_built, a.sanitize)
+    return harness_unity.run_suites(ROOT, own_or_named(a), library_built, a.sanitize)
 
 
 def coverage_env():
@@ -279,6 +285,8 @@ def coverage_env():
 def coverage_library_built(target, window):
     """impero's library built for coverage for `target`, and the window's archive where `window` is true: impero's
     archive, or None where a build failed."""
+    if not os.path.isfile(os.path.join(ROOT, CLI_BUILD)):
+        return suite_library_built(target, coverage_env(), "-coverage")
     if streamed([bash(), CLI_BUILD, "library", target], env=coverage_env()) != 0:
         return None
     if window and (streamed([bash(), CLI_BUILD, "window-library", target], env=coverage_env()) != 0):
@@ -287,15 +295,17 @@ def coverage_library_built(target, window):
 
 
 def cmd_cli_coverage_build(a):
-    # The program and the window have no suite. Their build lets a build wrapper record every source
-    code = harness_unity.coverage_built(ROOT, a.names, coverage_library_built)
-    for words in ((CLI_BUILD,), (CLI_BUILD, "window")):
+    # The program and the window have no suite. Their build lets a build wrapper record every source. A repository of a
+    # library alone has neither
+    code = harness_unity.coverage_built(ROOT, own_or_named(a), coverage_library_built)
+    programs = os.path.isfile(os.path.join(ROOT, CLI_BUILD))
+    for words in ((CLI_BUILD,), (CLI_BUILD, "window")) if programs else ():
         code = code or streamed([bash(), *words], env=coverage_env())
     return code
 
 
 def cmd_cli_coverage_test(a):
-    return harness_unity.coverage_ran(ROOT, a.names)
+    return harness_unity.coverage_ran(ROOT, own_or_named(a))
 
 
 def cmd_cli_coverage_report(a):
@@ -344,9 +354,11 @@ def register(sub):
     coverage = p.add_subparsers(dest="step", required=True)
     q = coverage.add_parser("build", help="the library, the suites, the program and the window built with --coverage under build/cli/<target>-coverage")
     q.add_argument("names", nargs="*", help="suite names, every suite where none are named")
+    q.add_argument("--own", action="store_true", help="where no suite is named, the suites of this repository alone")
     q.set_defaults(fn=cmd_cli_coverage_build)
     q = coverage.add_parser("test", help="the suites built for coverage run, the .gcda of any earlier run removed first, and the window's checks where no suite is named")
     q.add_argument("names", nargs="*", help="suite names, every suite where none are named")
+    q.add_argument("--own", action="store_true", help="where no suite is named, the suites of this repository alone")
     q.set_defaults(fn=cmd_cli_coverage_test)
     q = coverage.add_parser("report", help="the .gcda merged through gcovr into build/sonarqube/coverage.xml")
     q.set_defaults(fn=cmd_cli_coverage_report)

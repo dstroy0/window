@@ -110,7 +110,7 @@ int compositor_sprite(const CompositorSpriteCfg *args)
 // the place `place` inside a side of `side` texels that repeats. The divide runs only for a place past the side
 EMBED_INLINE embed_u32 sprite_repeated(embed_u32 place, embed_u32 side)
 {
-    return (place < side) ? place : (place % side);
+    return ((place < side) || (side == 0u)) ? place : (place % side);
 }
 
 // The texel at the whole place `across`, `down` of the texels that the sprite covers. A place past them takes the last

@@ -2379,7 +2379,7 @@ static const float *lamp_set_light(const LampTile *tile, LampSets *sets, embed_u
     }
     else
     {
-        sets->next = (sets->next + 1u) % compositor->limits.lit;
+        sets->next = ((set + 1u) < compositor->limits.lit) ? (set + 1u) : 0u;
     }
     sets->rendering[set] = command->rendering;
     float *const light = tile->lane->lamp_field + (set * set_floats);

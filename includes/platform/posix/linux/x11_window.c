@@ -1026,9 +1026,11 @@ EMBED_INLINE int system_drag_begun(const SystemX11Ctx *args)
 EMBED_INLINE void system_dragged(const SystemX11Ctx *args)
 {
     X11System *const system = args->system;
+    // with the motion of the mouse there is no event
+    const int measured = s_drag.measured;
     // Explicit cast takes the whole pixel of a place inside the root
-    s_drag.across = (s_drag.measured ? (int)s_drag.place[0] : args->event->root_x) - s_drag.from_x;
-    s_drag.down = (s_drag.measured ? (int)s_drag.place[1] : args->event->root_y) - s_drag.from_y;
+    s_drag.across = (measured ? (int)s_drag.place[0] : args->event->root_x) - s_drag.from_x;
+    s_drag.down = (measured ? (int)s_drag.place[1] : args->event->root_y) - s_drag.from_y;
     s_drag.moved = 0;
     const int gone = (s_drag.across > SYSTEM_DRAG_SLACK) || (s_drag.across < -SYSTEM_DRAG_SLACK) ||
                      (s_drag.down > SYSTEM_DRAG_SLACK) || (s_drag.down < -SYSTEM_DRAG_SLACK);

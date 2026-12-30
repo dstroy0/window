@@ -307,10 +307,12 @@ def sanitize_env(sanitize, report_path, env):
     return env
 
 
-def coverage_words():
-    """The compile and link flags of a suite built for coverage, matching ORIOR_COVERAGE in ui/cli/build.sh."""
-    words = ["-O0", "-g", "--coverage", "-fprofile-update=atomic"]
-    return words + ["-fuse-ld=lld"] if sys.platform == "win32" else words
+def coverage_words(root):
+    """The compile and link flags of a suite built for coverage, matching ORIOR_COVERAGE in ui/cli/build.sh. The objects
+    of MMgr are bitcode in each build, and the linker of link_words reads them. At -O0 an inline call that no path
+    makes stays, and its function is in no library."""
+    linker = [word for word in link_words(root) if not word.startswith("-flto")]
+    return ["-O1", "-g", "--coverage", "-fprofile-update=atomic", *linker]
 
 
 def run_folder(root, build_suffix):
@@ -580,8 +582,9 @@ def run_suites(root, names, library_built, sanitize=""):
 
 def coverage_folders(root, target):
     """The folders that hold a coverage build's objects and programs, where each writes its .gcno and .gcda. They are
-    the CLI's, its suites' and the window's checks' (utils/test/src/ui/gui/gui_test.sh)."""
-    return [os.path.join(root, "build", "cli", target + COVERAGE), run_folder(root, COVERAGE), os.path.join(root, "build", "gui_test" + COVERAGE)]
+    the CLI's, that of the library of a repository with no command line (suite_library.sh), its suites' and the window's
+    checks' (utils/test/src/ui/gui/gui_test.sh)."""
+    return [os.path.join(root, "build", "cli", target + COVERAGE), os.path.join(root, "build", "suites", target + COVERAGE), run_folder(root, COVERAGE), os.path.join(root, "build", "gui_test" + COVERAGE)]
 
 
 def coverage_built(root, names, library_built):
@@ -597,7 +600,7 @@ def coverage_built(root, names, library_built):
     unity = unity_folder(root)
     run = run_folder(root, COVERAGE)
     os.makedirs(run, exist_ok=True)
-    flags = coverage_words()
+    flags = coverage_words(root)
     # coverage_ran finds each program by the suite's name alone, and a coverage build carries no key
     keys = None
     failing = []
