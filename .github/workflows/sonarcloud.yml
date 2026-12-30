@@ -1,8 +1,8 @@
 # window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 # SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 #
-# SonarQube Cloud analysis. A person starts it by hand. Settings are in
-# sonar-project.properties.
+# SonarQube Cloud analysis. A push to main or a pull request that changes what the scan reads starts it. A person
+# can also start it by hand. Settings are in sonar-project.properties.
 #
 # The scanner reads C through a compile database, which clangd_database.py writes. Without it the scanner skips
 # the C files.
@@ -13,8 +13,24 @@
 
 name: sonarcloud
 
-# The scan starts by hand until the repository has sources and its project on SonarCloud.
 on:
+  push:
+    branches: [main]
+    paths:
+      - "includes/**"
+      - "deps/**"
+      - "utils/test/includes/**"
+      - "utils/maint/engine/clangd_database.py"
+      - "sonar-project.properties"
+      - ".github/workflows/sonarcloud.yml"
+  pull_request:
+    paths:
+      - "includes/**"
+      - "deps/**"
+      - "utils/test/includes/**"
+      - "utils/maint/engine/clangd_database.py"
+      - "sonar-project.properties"
+      - ".github/workflows/sonarcloud.yml"
   workflow_dispatch:
 
 permissions:
@@ -49,21 +65,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libssl-dev build-essential clang clangd lld llvm cmake ninja-build ruby xvfb fonts-dejavu-core
 
-      # The CUDA compiler and headers from NVIDIA's repository. The scanner reads each .cu of src as clang reads CUDA,
-      # and clang finds the headers and libdevice under CUDA_PATH.
-      - name: CUDA toolkit
-        run: |
-          mkdir -p build/sonarqube
-          wget -q -O build/sonarqube/cuda-keyring.deb https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb
-          sudo dpkg -i build/sonarqube/cuda-keyring.deb
-          sudo apt-get update
-          sudo apt-get install -y cuda-nvcc-12-6 cuda-cudart-dev-12-6 cuda-cccl-12-6
-          echo "CUDA_PATH=/usr/local/cuda-12.6" >> "$GITHUB_ENV"
-
-      # Each .c, .cu and .cpp of the folders of sources gets an entry as clang compiles it, and the analyzer
-      # reads it. MMgr and embedded_types get no entry.
+      # Each .c and .h of includes gets an entry as clang compiles it, and the analyzer reads it. MMgr and
+      # embedded_types get no entry. The sources are C alone, thus the database needs no CUDA toolkit.
       - name: The compile database
-        run: python -I utils/maint/engine/clangd_database.py --under includes --out build/sonarqube/compile_commands.json
+        run: python -I utils/maint/engine/clangd_database.py --no-toolchain --under includes --out build/sonarqube/compile_commands.json
 
       - name: SonarQube Scan
         uses: SonarSource/sonarqube-scan-action@4d1dc0c91ee400dcf8a6dddf2f705ac36542e304 # v8
