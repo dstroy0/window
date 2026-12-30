@@ -43,8 +43,15 @@ struct X11System
     X11Id back;
     unsigned int frame_width;
     unsigned int frame_height;
-    // the color of the border on the back, 0 where the back has none
+    // the color of the border on the back, 0 where the back has none, and the sides of the window that it goes round
     Color border_drawn;
+    unsigned int border_width;
+    unsigned int border_height;
+    // RENDER on the connection, for the hands of other users on a window with no compositor: its opcode, and its
+    // formats. The picture of the back takes them. It is X11_NONE where the back has none
+    unsigned int render_opcode;
+    X11RenderFormats formats;
+    X11Id back_picture;
     // The window's depth: 32 on the screen's visual of 32 bits where a compositing manager runs, else the root's. A
     // compositor shows the window's pixels outside SHAPE's outline, as XWayland does. On a window of 32 bits those
     // pixels have alpha 0, and SHAPE's outline only stops the input there. The colormap of that visual, and the
@@ -213,6 +220,22 @@ static SystemDrag s_drag;
 #define SYSTEM_XK_DELETE 0xffffu
 
 static X11System s_systems[SYSTEM_WINDOWS];
+
+// The hand of another user on a window with no compositor. The server blends its picture into the back, over the frame
+// and under the border. A surface of its own needs a compositor for its alpha, and shows a black block with none.
+//
+// The record holds the window, EMBED_NULL for none, and the pixmap of the picture with its context and its picture of
+// RENDER. Then come the sides of the picture, its place on the window, and whether it shows
+typedef struct
+{
+    const X11System *system;
+    X11Id pixmap;
+    X11Id context;
+    X11Id picture;
+    X11Rectangle part;
+    int shown;
+} SystemHand;
+static SystemHand s_hands[SYSTEM_POINTERS];
 // the icon property's words: each icon's width and height and then its pixels
 static embed_u32 s_icon_words[4u + (THREAD_ICON_SMALL * THREAD_ICON_SMALL) + (ICON_LARGE * ICON_LARGE)];
 // the settings of the desktop as the last read gave them
@@ -380,29 +403,25 @@ EMBED_INLINE void system_outline_set(const SystemX11Ctx *args)
     system->shaped_height = system->height;
 }
 
-// The window's border of one pixel along its outline on the back, in the theme's color for whether the window has the
-// focus. A maximized window has none, as on Windows 11, and a decorated one has the window manager's. A row of a corner
-// covers the columns from its inset to the row above's, and thus the border runs unbroken round each corner. The border
-// lies on the window's sides, which can be larger than the back's while the window changes size. The server clips the
-// part off the back
-EMBED_INLINE void system_border_draw(const SystemX11Ctx *args)
+// The border of `border_drawn` put on the back, one pixel along the outline of the window. A row of a corner covers the
+// columns from its inset to the row above's, and thus the border runs unbroken round each corner. The border lies on
+// the window's sides, which can be larger than the back's while the window changes size. The server clips the part off
+// the back
+EMBED_INLINE void system_border_put(const SystemX11Ctx *args)
 {
-    X11System *const system = args->system;
-    const Color color = system->focused ? system->border_active : system->border_inactive;
-    if ((system->frame_width == 0u) || (color == 0u) || system->maximized || system->decorated ||
-        (system->width < 2u) || (system->height < 2u))
+    const X11System *const system = args->system_read;
+    const Color color = system->border_drawn;
+    if (color == 0u)
     {
-        system->border_drawn = 0u;
         return;
     }
-    system->border_drawn = color;
     const unsigned int radius = EMBED_CALL(system_radius_get, SystemX11Ctx, .system_read = system);
     unsigned int insets[SYSTEM_CORNER_MAX + 1u];
     system_corner_insets(radius, insets);
     X11Rectangle edges[(4u * SYSTEM_CORNER_MAX) + 4u];
     unsigned int count = 0u;
-    const unsigned int width = system->width;
-    const unsigned int height = system->height;
+    const unsigned int width = system->border_width;
+    const unsigned int height = system->border_height;
     // the top and bottom rows between the corners, and the left and right columns between them
     const unsigned int top_inset = (radius > 0u) ? insets[0] : 0u;
     edges[count] = (X11Rectangle){(int)top_inset, 0, width - (2u * top_inset), 1u};
@@ -430,6 +449,20 @@ EMBED_INLINE void system_border_draw(const SystemX11Ctx *args)
     const embed_u32 pixel = (system->depth == 32u) ? (color | 0xff000000u) : (color & 0x00ffffffu);
     x11_change_gc_foreground(system->display, system->gc, pixel);
     x11_poly_fill_rectangle(system->display, system->back, system->gc, edges, count);
+}
+
+// The border on the back in the theme's color for whether the window has the focus. A maximized window has none, as on
+// Windows 11, and a decorated one has the window manager's
+EMBED_INLINE void system_border_draw(const SystemX11Ctx *args)
+{
+    X11System *const system = args->system;
+    const int none = (system->frame_width == 0u) || system->maximized || system->decorated || (system->width < 2u) ||
+                     (system->height < 2u);
+    const Color color = system->focused ? system->border_active : system->border_inactive;
+    system->border_drawn = none ? 0u : color;
+    system->border_width = system->width;
+    system->border_height = system->height;
+    EMBED_CALL(system_border_put, SystemX11Ctx, .system_read = system);
 }
 
 // The pixels outside the rounded corners on the back cleared to alpha 0, on a window of 32 bits. Each row of a corner
@@ -472,14 +505,57 @@ EMBED_INLINE void system_area_copy(const SystemX11Ctx *args)
     // the area is inside the raster, whose sides are far inside what an INT16 represents
     const X11AreaCfg area = {.src = args->src,
                              .dst = args->dst,
-                             .gc = args->system->gc,
+                             .gc = args->system_read->gc,
                              .src_x = (int)args->left,
                              .src_y = (int)args->from,
                              .dst_x = (int)args->left,
                              .dst_y = (int)args->from,
                              .width = args->columns,
                              .height = args->rows};
-    x11_copy_area(args->system->display, &area);
+    x11_copy_area(args->system_read->display, &area);
+}
+
+// The part of each hand in the area of `rows` rows from the row `from` and `columns` columns from the column `left`,
+// blended over the back. The caller copies the area from the frame first, as a second blend on the same pixels would
+// make the hand darker
+EMBED_INLINE void system_hands_blend(const SystemX11Ctx *args)
+{
+    const X11System *const system = args->system_read;
+    if (system->back_picture == X11_NONE)
+    {
+        return;
+    }
+    // the sides of the window and of a hand are far inside what an int represents
+    const int area_right = (int)(args->left + args->columns);
+    const int area_bottom = (int)(args->from + args->rows);
+    for (unsigned int at = 1u; at < SYSTEM_POINTERS; at += 1u)
+    {
+        const SystemHand *const hand = &s_hands[at];
+        if ((hand->system != system) || !hand->shown)
+        {
+            continue;
+        }
+        const int hand_right = hand->part.x + (int)hand->part.width;
+        const int hand_bottom = hand->part.y + (int)hand->part.height;
+        const int left = (hand->part.x > (int)args->left) ? hand->part.x : (int)args->left;
+        const int top = (hand->part.y > (int)args->from) ? hand->part.y : (int)args->from;
+        const int right = (hand_right < area_right) ? hand_right : area_right;
+        const int bottom = (hand_bottom < area_bottom) ? hand_bottom : area_bottom;
+        if ((right <= left) || (bottom <= top))
+        {
+            continue;
+        }
+        const X11AreaCfg blend = {.src = hand->picture,
+                                  .dst = system->back_picture,
+                                  .gc = X11_NONE,
+                                  .src_x = left - hand->part.x,
+                                  .src_y = top - hand->part.y,
+                                  .dst_x = left,
+                                  .dst_y = top,
+                                  .width = (unsigned int)(right - left),
+                                  .height = (unsigned int)(bottom - top)};
+        x11_render_over(system->display, system->render_opcode, &blend);
+    }
 }
 
 // The window's sides taken as `width` by `height`, where they changed. The outline follows them, the view hears of
@@ -507,8 +583,8 @@ EMBED_INLINE void system_back_shown(const SystemX11Ctx *args)
     {
         return;
     }
-    EMBED_CALL(system_area_copy, SystemX11Ctx, .system = system, .src = system->back, .dst = system->window, .from = 0u,
-               .rows = system->frame_height, .left = 0u, .columns = system->frame_width);
+    EMBED_CALL(system_area_copy, SystemX11Ctx, .system_read = system, .src = system->back, .dst = system->window,
+               .from = 0u, .rows = system->frame_height, .left = 0u, .columns = system->frame_width);
     (void)x11_wire_flush(system->display);
 }
 
@@ -519,14 +595,44 @@ EMBED_INLINE void system_frame_sized(const SystemX11Ctx *args)
     X11System *const system = args->system;
     if (system->frame_width != 0u)
     {
+        if (system->back_picture != X11_NONE)
+        {
+            x11_render_picture_free(system->display, system->render_opcode, system->back_picture);
+        }
         x11_free_pixmap(system->display, system->frame);
         x11_free_pixmap(system->display, system->back);
     }
     x11_create_pixmap(system->display, system->frame, system->window, system->depth, args->width, args->height);
     x11_create_pixmap(system->display, system->back, system->window, system->depth, args->width, args->height);
+    if (system->back_picture != X11_NONE)
+    {
+        x11_render_picture(system->display, system->render_opcode, system->back_picture, system->back,
+                           system->formats.rgb);
+    }
     system->frame_width = args->width;
     system->frame_height = args->height;
     system->border_drawn = 0u;
+}
+
+// 1 where the back has a border that goes round other sides than the window has now. A window can change its sides and
+// change them back before the view sends a raster of the first ones. The border of those sides would then stay
+EMBED_INLINE int system_border_moved(const SystemX11Ctx *args)
+{
+    const X11System *const system = args->system_read;
+    return (system->border_drawn != 0u) &&
+           ((system->border_width != system->width) || (system->border_height != system->height));
+}
+
+// The whole back made again from the frame, with the hands, the border and the cleared corners
+EMBED_INLINE void system_back_made(const SystemX11Ctx *args)
+{
+    X11System *const system = args->system;
+    EMBED_CALL(system_area_copy, SystemX11Ctx, .system_read = system, .src = system->frame, .dst = system->back,
+               .from = 0u, .rows = system->frame_height, .left = 0u, .columns = system->frame_width);
+    EMBED_CALL(system_hands_blend, SystemX11Ctx, .system_read = system, .from = 0u, .rows = system->frame_height,
+               .left = 0u, .columns = system->frame_width);
+    EMBED_CALL(system_border_draw, SystemX11Ctx, .system = system);
+    EMBED_CALL(system_corners_cleared, SystemX11Ctx, .system = system);
 }
 
 // The raster's `rows` rows from the row `from`, and in them its `columns` columns from the column `left`, put into the
@@ -583,8 +689,16 @@ EMBED_INLINE void system_append(const SystemX11Ctx *args)
         const X11Rectangle area = {(int)left, (int)from, across, down};
         x11_poly_fill_rectangle(system->display, system->frame, system->opaque_gc, &area, 1u);
     }
-    EMBED_CALL(system_area_copy, SystemX11Ctx, .system = system, .src = system->frame, .dst = system->back,
+    if (EMBED_CALL(system_border_moved, SystemX11Ctx, .system_read = system))
+    {
+        EMBED_CALL(system_back_made, SystemX11Ctx, .system = system);
+        EMBED_CALL(system_back_shown, SystemX11Ctx, .system = system);
+        return;
+    }
+    EMBED_CALL(system_area_copy, SystemX11Ctx, .system_read = system, .src = system->frame, .dst = system->back,
                .from = from, .rows = down, .left = left, .columns = across);
+    EMBED_CALL(system_hands_blend, SystemX11Ctx, .system_read = system, .from = from, .rows = down, .left = left,
+               .columns = across);
     const Color border_before = system->border_drawn;
     EMBED_CALL(system_border_draw, SystemX11Ctx, .system = system);
     EMBED_CALL(system_corners_cleared, SystemX11Ctx, .system = system);
@@ -593,7 +707,7 @@ EMBED_INLINE void system_append(const SystemX11Ctx *args)
         EMBED_CALL(system_back_shown, SystemX11Ctx, .system = system);
         return;
     }
-    EMBED_CALL(system_area_copy, SystemX11Ctx, .system = system, .src = system->back, .dst = system->window,
+    EMBED_CALL(system_area_copy, SystemX11Ctx, .system_read = system, .src = system->back, .dst = system->window,
                .from = from, .rows = down, .left = left, .columns = across);
     (void)x11_wire_flush(system->display);
 }
@@ -603,8 +717,16 @@ EMBED_INLINE void system_border_shown(const SystemX11Ctx *args)
 {
     X11System *const system = args->system;
     const Color border_before = system->border_drawn;
-    EMBED_CALL(system_border_draw, SystemX11Ctx, .system = system);
-    if (border_before != system->border_drawn)
+    const int moved = EMBED_CALL(system_border_moved, SystemX11Ctx, .system_read = system);
+    if (moved)
+    {
+        EMBED_CALL(system_back_made, SystemX11Ctx, .system = system);
+    }
+    else
+    {
+        EMBED_CALL(system_border_draw, SystemX11Ctx, .system = system);
+    }
+    if (moved || (border_before != system->border_drawn))
     {
         EMBED_CALL(system_back_shown, SystemX11Ctx, .system = system);
     }
@@ -619,10 +741,7 @@ EMBED_INLINE void system_edges_set(const SystemX11Ctx *args)
     EMBED_CALL(system_outline_set, SystemX11Ctx, .system = system);
     if ((args->state != 0u) && (system->frame_width != 0u))
     {
-        EMBED_CALL(system_area_copy, SystemX11Ctx, .system = system, .src = system->frame, .dst = system->back,
-                   .from = 0u, .rows = system->frame_height, .left = 0u, .columns = system->frame_width);
-        EMBED_CALL(system_border_draw, SystemX11Ctx, .system = system);
-        EMBED_CALL(system_corners_cleared, SystemX11Ctx, .system = system);
+        EMBED_CALL(system_back_made, SystemX11Ctx, .system = system);
         EMBED_CALL(system_back_shown, SystemX11Ctx, .system = system);
         return;
     }
@@ -1567,6 +1686,19 @@ EMBED_INLINE void system_window_init(const SystemX11Ctx *args)
     x11_change_gc_graphics_exposures(display, args->system->gc, 0u);
     args->system->frame = x11_wire_id(display);
     args->system->back = x11_wire_id(display);
+    // with no compositor the hands of other users blend into the back, in the format of a screen of 24 bits
+    args->system->back_picture = X11_NONE;
+    unsigned int render_event = 0u;
+    unsigned int render_error = 0u;
+    if (!argb && (screen->root_depth == 24u) &&
+        x11_query_extension(display, "RENDER", &args->system->render_opcode, &render_event, &render_error))
+    {
+        args->system->formats = x11_render_formats(display, args->system->render_opcode);
+        if ((args->system->formats.argb != X11_NONE) && (args->system->formats.rgb != X11_NONE))
+        {
+            args->system->back_picture = x11_wire_id(display);
+        }
+    }
     if (argb)
     {
         args->system->opaque_gc = x11_wire_id(display);
@@ -1822,6 +1954,19 @@ int x11_system_pads(X11System *system, const SystemPadsCfg *args)
     return EMBED_CALL(linux_pads_on, LinuxPadsCfg, .each = system_pad_input, .context = system, .pads = args);
 }
 
+// every part of `hand` let go, and the record empty
+static void system_hand_release(SystemHand *hand)
+{
+    if (hand->system != EMBED_NULL)
+    {
+        X11Wire *const display = hand->system->display;
+        x11_render_picture_free(display, hand->system->render_opcode, hand->picture);
+        x11_free_gc(display, hand->context);
+        x11_free_pixmap(display, hand->pixmap);
+    }
+    memor.set(&(MemoriaCfg){.dst = hand, .val = 0, .bytes = EMBED_SIZEOF(*hand)});
+}
+
 void x11_system_close(X11System *system)
 {
     if (system->closed)
@@ -1830,9 +1975,20 @@ void x11_system_close(X11System *system)
     }
     system->closed = 1;
     EMBED_CALL(linux_pads_off, LinuxPadsCfg, .context = system);
+    for (unsigned int at = 0u; at < SYSTEM_POINTERS; at += 1u)
+    {
+        if (s_hands[at].system == system)
+        {
+            system_hand_release(&s_hands[at]);
+        }
+    }
     x11_free_gc(system->display, system->gc);
     if (system->frame_width != 0u)
     {
+        if (system->back_picture != X11_NONE)
+        {
+            x11_render_picture_free(system->display, system->render_opcode, system->back_picture);
+        }
         x11_free_pixmap(system->display, system->frame);
         x11_free_pixmap(system->display, system->back);
     }
@@ -2106,7 +2262,7 @@ static int system_cursor_ready(void)
         unsigned int event_base = 0u;
         unsigned int error_base = 0u;
         cursor->format = x11_query_extension(display, "RENDER", &cursor->opcode, &event_base, &error_base)
-                             ? x11_render_argb(display, cursor->opcode)
+                             ? x11_render_formats(display, cursor->opcode).argb
                              : X11_NONE;
         if (cursor->format != X11_NONE)
         {
@@ -2291,10 +2447,100 @@ static void system_drag_pointer_put(void)
     (void)x11_wire_flush(s_pointer_display);
 }
 
+// the area `part` of the window made again from the frame, with the hands and the border, and shown
+static void system_part_shown(const X11System *system, const X11Rectangle *part)
+{
+    const int left = (part->x > 0) ? part->x : 0;
+    const int top = (part->y > 0) ? part->y : 0;
+    const int part_right = part->x + (int)part->width;
+    const int part_bottom = part->y + (int)part->height;
+    const int right = (part_right < (int)system->frame_width) ? part_right : (int)system->frame_width;
+    const int bottom = (part_bottom < (int)system->frame_height) ? part_bottom : (int)system->frame_height;
+    if ((right <= left) || (bottom <= top))
+    {
+        return;
+    }
+    const SystemX11Ctx back = {.system_read = system,
+                               .src = system->frame,
+                               .dst = system->back,
+                               .from = (unsigned int)top,
+                               .rows = (unsigned int)(bottom - top),
+                               .left = (unsigned int)left,
+                               .columns = (unsigned int)(right - left)};
+    system_area_copy(&back);
+    system_hands_blend(&back);
+    system_border_put(&back);
+    EMBED_CALL(system_area_copy, SystemX11Ctx, .system_read = system, .src = system->back, .dst = system->window,
+               .from = back.from, .rows = back.rows, .left = back.left, .columns = back.columns);
+}
+
+// The hand of `args` put on the window with no compositor. Its last place goes back to the frame, and the new place
+// takes the picture
+static void system_hand_put(const X11System *system, const SystemPointerCfg *args)
+{
+    SystemHand *const hand = &s_hands[args->at];
+    X11Wire *const display = system->display;
+    if (hand->system != system)
+    {
+        system_hand_release(hand);
+        hand->pixmap = x11_wire_id(display);
+        hand->context = x11_wire_id(display);
+        hand->picture = x11_wire_id(display);
+        if ((hand->pixmap == X11_NONE) || (hand->context == X11_NONE) || (hand->picture == X11_NONE))
+        {
+            return;
+        }
+        hand->system = system;
+        x11_create_pixmap(display, hand->pixmap, system->window, 32u, POINTER_PIXELS_MAX, POINTER_PIXELS_MAX);
+        x11_create_gc(display, hand->context, hand->pixmap);
+        x11_render_picture(display, system->render_opcode, hand->picture, hand->pixmap, system->formats.argb);
+    }
+    const X11Rectangle before = hand->part;
+    const int shown_before = hand->shown;
+    if ((args->picture != EMBED_NULL) && (args->width > 0u) && (args->height > 0u) &&
+        (args->width <= POINTER_PIXELS_MAX) && (args->height <= POINTER_PIXELS_MAX))
+    {
+        const X11ImageCfg image = {.drawable = hand->pixmap,
+                                   .gc = hand->context,
+                                   .depth = 32u,
+                                   .pixels = args->picture,
+                                   .row_pixels = args->width,
+                                   .left = 0u,
+                                   .top = 0u,
+                                   .width = args->width,
+                                   .height = args->height,
+                                   .x = 0,
+                                   .y = 0};
+        (void)x11_put_image(display, &image);
+        hand->part.width = args->width;
+        hand->part.height = args->height;
+    }
+    hand->part.x = args->x;
+    hand->part.y = args->y;
+    hand->shown = args->shown && (hand->part.width > 0u);
+    if (shown_before)
+    {
+        system_part_shown(system, &before);
+    }
+    if (hand->shown)
+    {
+        system_part_shown(system, &hand->part);
+    }
+    (void)x11_wire_flush(display);
+}
+
 void x11_system_pointer_put(const X11System *system, const SystemPointerCfg *args)
 {
     if (args->at >= SYSTEM_POINTERS)
     {
+        return;
+    }
+    if ((args->at > 0u) && (system != EMBED_NULL) && (system->back_picture != X11_NONE))
+    {
+        if (!system->closed)
+        {
+            system_hand_put(system, args);
+        }
         return;
     }
     // With no compositor, the pointer of the user is the cursor of the window under it. A window with no 32 bits says
@@ -2383,6 +2629,7 @@ void x11_system_pointer_close(void)
     for (unsigned int at = 0u; at < SYSTEM_POINTERS; at += 1u)
     {
         system_pointer_release(&s_pointers[at]);
+        system_hand_release(&s_hands[at]);
     }
     if (s_pointer_display != EMBED_NULL)
     {

@@ -714,19 +714,20 @@ int x11_query_extension(X11Wire *wire, const char *name, unsigned int *opcode, u
 
 // ---- the extensions ----
 
-X11Id x11_render_argb(X11Wire *wire, unsigned int opcode)
+X11RenderFormats x11_render_formats(X11Wire *wire, unsigned int opcode)
 {
+    X11RenderFormats found = {X11_NONE, X11_NONE};
     // QueryVersion of render.xml, minor 0, for version 0.11
     unsigned char head[32];
     if (!x11_request(wire, opcode, 0u, 3ULL))
     {
-        return X11_NONE;
+        return found;
     }
     x11_put32(wire, 0u);
     x11_put32(wire, 11u);
     if (!x11_reply(wire, wire->sent, head))
     {
-        return X11_NONE;
+        return found;
     }
     const embed_u32 major =
         (embed_u32)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = head + 8, .width = MMGR_ENDIAN_32);
@@ -734,35 +735,38 @@ X11Id x11_render_argb(X11Wire *wire, unsigned int opcode)
         (embed_u32)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = head + 12, .width = MMGR_ENDIAN_32);
     if ((major == 0u) && (minor < 5u))
     {
-        return X11_NONE;
+        return found;
     }
     // QueryPictFormats, minor 1. The head of the reply holds the count of formats at 8, and each PICTFORMINFO is 28
     // bytes. It holds the id, the type with 1 for direct, and the depth. The shift and the mask of each channel are
     // CARD16 from 8 on, red first and alpha last
     if (!x11_request(wire, opcode, 1u, 1ULL) || !x11_reply(wire, wire->sent, head))
     {
-        return X11_NONE;
+        return found;
     }
-    static const embed_u32 s_channels[8] = {16u, 0xffu, 8u, 0xffu, 0u, 0xffu, 24u, 0xffu};
+    // the format of 24 bits has a shift and a mask of 0 for alpha
+    static const embed_u32 s_channels[2][8] = {{16u, 0xffu, 8u, 0xffu, 0u, 0xffu, 24u, 0xffu},
+                                               {16u, 0xffu, 8u, 0xffu, 0u, 0xffu, 0u, 0u}};
     const embed_u32 formats =
         (embed_u32)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = head + 8, .width = MMGR_ENDIAN_32);
-    X11Id found = X11_NONE;
-    for (embed_u32 at = 0u; (at < formats) && (found == X11_NONE); at += 1u)
+    for (embed_u32 at = 0u; (at < formats) && ((found.argb == X11_NONE) || (found.rgb == X11_NONE)); at += 1u)
     {
         unsigned char info[28];
         if (x11_reply_take(wire, info, EMBED_SIZEOF(info)) != EMBED_SIZEOF(info))
         {
             break;
         }
-        int same = (info[4] == 1u) && (info[5] == 32u);
+        const unsigned int opaque = (info[5] == 24u) ? 1u : 0u;
+        int same = (info[4] == 1u) && ((info[5] == 32u) || (info[5] == 24u));
         for (unsigned int channel = 0u; channel < 8u; channel += 1u)
         {
             same = same && ((embed_u32)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = info + 8 + (2u * channel),
-                                                  .width = MMGR_ENDIAN_16) == s_channels[channel]);
+                                                  .width = MMGR_ENDIAN_16) == s_channels[opaque][channel]);
         }
-        if (same)
+        X11Id *const kept = (opaque != 0u) ? &found.rgb : &found.argb;
+        if (same && (*kept == X11_NONE))
         {
-            found = (X11Id)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = info, .width = MMGR_ENDIAN_32);
+            *kept = (X11Id)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = info, .width = MMGR_ENDIAN_32);
         }
     }
     x11_reply_done(wire);
@@ -787,6 +791,27 @@ void x11_render_picture_free(X11Wire *wire, unsigned int opcode, X11Id picture)
     {
         x11_put32(wire, picture);
     }
+}
+
+void x11_render_over(X11Wire *wire, unsigned int opcode, const X11AreaCfg *cfg)
+{
+    // Composite of render.xml, minor 8: the operator, 3 for Over, with three bytes of pad. Then the source, a mask of
+    // none and the destination, and the places in each of the three
+    if (!x11_request(wire, opcode, 8u, 9ULL))
+    {
+        return;
+    }
+    x11_put32(wire, 3u);
+    x11_put32(wire, cfg->src);
+    x11_put32(wire, X11_NONE);
+    x11_put32(wire, cfg->dst);
+    x11_put16(wire, (unsigned int)cfg->src_x);
+    x11_put16(wire, (unsigned int)cfg->src_y);
+    x11_put32(wire, 0u);
+    x11_put16(wire, (unsigned int)cfg->dst_x);
+    x11_put16(wire, (unsigned int)cfg->dst_y);
+    x11_put16(wire, cfg->width);
+    x11_put16(wire, cfg->height);
 }
 
 void x11_render_cursor(X11Wire *wire, unsigned int opcode, X11Id cursor, X11Id picture, unsigned int hot_x,

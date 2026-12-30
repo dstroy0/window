@@ -358,14 +358,22 @@ void x11_free_colormap(X11Wire *wire, X11Id colormap);
 // a cursor of `source` through `mask_pixmap`, with the colors of its fore and its back black, its hot spot at 0, 0
 void x11_create_cursor(X11Wire *wire, X11Id cursor, X11Id source, X11Id mask_pixmap);
 void x11_free_cursor(X11Wire *wire, X11Id cursor);
-// RENDER's format of 32 bits with alpha, for the extension at `opcode`: alpha, red, green and blue from the high byte
-// down. The call first tells the server the version of the client, as the extension asks. Returns the id of the
-// format, or X11_NONE where the server has none. A RENDER older than 0.5 has no cursor of a picture, and gives X11_NONE
-// too
-X11Id x11_render_argb(X11Wire *wire, unsigned int opcode);
+// RENDER's formats for the extension at `opcode`, each with red, green and blue from the high byte down. `argb` has 32
+// bits, with alpha over red, and `rgb` has 24 bits. The call first tells the server the version of the client, as the
+// extension asks. A format that the server does not have is X11_NONE. A RENDER older than 0.5 has no cursor of a
+// picture, and gives X11_NONE for each
+typedef struct
+{
+    X11Id argb;
+    X11Id rgb;
+} X11RenderFormats;
+X11RenderFormats x11_render_formats(X11Wire *wire, unsigned int opcode);
 // RENDER's `picture` of `drawable` in `format`, with every default value
 void x11_render_picture(X11Wire *wire, unsigned int opcode, X11Id picture, X11Id drawable, X11Id format);
 void x11_render_picture_free(X11Wire *wire, unsigned int opcode, X11Id picture);
+// RENDER's Composite with the operator Over: the area of `cfg` of the picture `src` over the picture `dst`, by the
+// alpha of `src`. The `gc` of the area has no use here
+void x11_render_over(X11Wire *wire, unsigned int opcode, const X11AreaCfg *cfg);
 // a cursor of the pixels of `picture` with their alpha, its hot spot at `hot_x`, `hot_y`
 void x11_render_cursor(X11Wire *wire, unsigned int opcode, X11Id cursor, X11Id picture, unsigned int hot_x,
                        unsigned int hot_y);

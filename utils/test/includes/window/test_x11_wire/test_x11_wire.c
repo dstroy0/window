@@ -214,6 +214,22 @@ static void sent_each(void)
     one_request(EXTENSION, 5u, "CreatePicture of RENDER");
     x11_render_picture_free(&s_wire, EXTENSION, FIRST_ID);
     one_request(EXTENSION, 2u, "FreePicture of RENDER");
+    x11_render_over(&s_wire, EXTENSION,
+                    &(X11AreaCfg){.src = FIRST_ID,
+                                  .dst = SECOND_ID,
+                                  .src_x = 3,
+                                  .src_y = 4,
+                                  .dst_x = -5,
+                                  .dst_y = 6,
+                                  .width = 7u,
+                                  .height = 8u});
+    one_request(EXTENSION, 9u, "Composite of RENDER");
+    cli_check((s_sent[1] == 8u) && (s_sent[4] == 3u) && (get32_at(s_sent + 8) == FIRST_ID) &&
+                  (get32_at(s_sent + 12) == X11_NONE) && (get32_at(s_sent + 16) == SECOND_ID),
+              "Composite goes Over, from the source to the destination with no mask");
+    cli_check((get16_at(s_sent + 20) == 3u) && (get16_at(s_sent + 22) == 4u) && (get16_at(s_sent + 28) == 0xfffbu) &&
+                  (get16_at(s_sent + 30) == 6u) && (get16_at(s_sent + 32) == 7u) && (get16_at(s_sent + 34) == 8u),
+              "Composite has the places and the sides of the area");
     x11_render_cursor(&s_wire, EXTENSION, FIRST_ID, SECOND_ID, 1u, 2u);
     one_request(EXTENSION, 4u, "CreateCursor of RENDER");
     x11_xi_select_events(&s_wire, EXTENSION, 0x50u, X11_XI_ALL_MASTER_DEVICES, 1u << X11_XI_RAW_MOTION);
@@ -246,7 +262,7 @@ static unsigned int unanswered_each(void)
     count += (x11_translate(&s_wire, FIRST_ID, 0x50u, 0, 0, &x, &y) == 0) ? 1u : 0u;
     count += (x11_query_pointer(&s_wire, 0x50u, &x, &y, &one) == 0) ? 1u : 0u;
     count += (x11_query_extension(&s_wire, "RENDER", &one, &two, &three) == 0) ? 1u : 0u;
-    count += (x11_render_argb(&s_wire, EXTENSION) == X11_NONE) ? 1u : 0u;
+    count += (x11_render_formats(&s_wire, EXTENSION).argb == X11_NONE) ? 1u : 0u;
     count += (x11_xi_query_version(&s_wire, EXTENSION, 2u, 0u, &one, &two) == 0) ? 1u : 0u;
     count += (x11_randr_monitors(&s_wire, EXTENSION, 0x50u, monitors, 2u) == 0u) ? 1u : 0u;
     count += (x11_xi_device(&s_wire, EXTENSION, "xwayland") == 0u) ? 1u : 0u;
@@ -607,7 +623,8 @@ void test_x11_wire_extensions(void)
     // RENDER 0.4 has no cursor of a picture
     put32_at(fields + 4, 4u);
     answered(1u, 0u, fields, EMBED_NULL, 0u);
-    cli_check(x11_render_argb(&s_wire, EXTENSION) == X11_NONE, "an old RENDER has no format");
+    X11RenderFormats found_formats = x11_render_formats(&s_wire, EXTENSION);
+    cli_check((found_formats.argb == X11_NONE) && (found_formats.rgb == X11_NONE), "an old RENDER has no format");
     // a format of 24 bits, and then the one of 32 bits with alpha
     unsigned char formats[56] = {0u};
     put32_at(formats, 0x31u);
@@ -620,18 +637,31 @@ void test_x11_wire_extensions(void)
     for (unsigned int at = 0u; at < 8u; at += 1u)
     {
         put16_at(formats + 36u + (2u * at), s_channels[at]);
+        put16_at(formats + 8u + (2u * at), (at < 6u) ? s_channels[at] : 0u);
     }
     put32_at(fields + 4, 11u);
     answered(1u, 0u, fields, EMBED_NULL, 0u);
     put32_at(fields, 2u);
     answered(2u, 0u, fields, formats, 56u);
-    cli_check(x11_render_argb(&s_wire, EXTENSION) == 0x32u, "the format with alpha");
+    found_formats = x11_render_formats(&s_wire, EXTENSION);
+    cli_check((found_formats.argb == 0x32u) && (found_formats.rgb == 0x31u),
+              "the format with alpha and the one without");
     // a list that ends before its count says
     put32_at(fields, 0u);
     answered(1u, 0u, fields, EMBED_NULL, 0u);
     put32_at(fields, 2u);
     answered(2u, 0u, fields, formats, 28u);
-    cli_check(x11_render_argb(&s_wire, EXTENSION) == X11_NONE, "a list with no such format");
+    found_formats = x11_render_formats(&s_wire, EXTENSION);
+    cli_check((found_formats.argb == X11_NONE) && (found_formats.rgb == 0x31u), "a list with no format with alpha");
+    // 24 bits with a mask for alpha is not the format of a screen
+    put16_at(formats + 22u, 0xffu);
+    put32_at(fields, 0u);
+    answered(1u, 0u, fields, EMBED_NULL, 0u);
+    put32_at(fields, 2u);
+    answered(2u, 0u, fields, formats, 56u);
+    found_formats = x11_render_formats(&s_wire, EXTENSION);
+    cli_check((found_formats.argb == 0x32u) && (found_formats.rgb == X11_NONE),
+              "24 bits with alpha are no such format");
     unsigned int major = 0u;
     unsigned int minor = 0u;
     memor.set(&(MemoriaCfg){.dst = fields, .val = 0, .bytes = 24u});
