@@ -63,7 +63,7 @@ jobs:
       - name: Linux libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev build-essential clang clangd lld llvm cmake ninja-build ruby xvfb fonts-dejavu-core
+          sudo apt-get install -y libssl-dev build-essential clang clangd lld llvm cmake ninja-build ruby xvfb labwc fonts-dejavu-core
 
       # Each .c and .h of includes gets an entry as clang compiles it, and the analyzer reads it. MMgr and
       # embedded_types get no entry. The sources are C alone, thus the database needs no CUDA toolkit.
@@ -79,6 +79,20 @@ jobs:
           python utils/test/harness.py cli coverage build --own
           python utils/test/harness.py cli coverage test --own || true
           python utils/test/harness.py cli coverage report
+
+      # The window of reddo runs the parts that need a display, and it brings the lines of window that the suites do not
+      # reach. Ubuntu lets the test hide the sound card from the window only where this limit is off. The scan stops at a
+      # report that is not there, and a report with no file adds nothing
+      - name: The coverage of the window of reddo
+        continue-on-error: true
+        run: |
+          report="$PWD/build/sonarqube/coverage_reddo.xml"
+          echo '<coverage version="1"/>' > "$report"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          git clone --recurse-submodules https://github.com/dstroy0/reddo.git build/reddo
+          git -C build/reddo/deps/window fetch "$PWD" HEAD
+          git -C build/reddo/deps/window checkout --detach FETCH_HEAD
+          bash build/reddo/utils/test/window_coverage.sh "$report"
 
       - name: SonarQube Scan
         uses: SonarSource/sonarqube-scan-action@4d1dc0c91ee400dcf8a6dddf2f705ac36542e304 # v8
