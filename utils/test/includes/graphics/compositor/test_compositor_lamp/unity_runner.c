@@ -86,7 +86,7 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
   }
 #endif
   UnityBegin("utils/test/includes/graphics/compositor/test_compositor_lamp/test_compositor_lamp.c");
-  run_test(test_compositor_lamp_checks, "test_compositor_lamp_checks", 1227);
+  run_test(test_compositor_lamp_checks, "test_compositor_lamp_checks", 1322);
 
   return UNITY_END();
 }

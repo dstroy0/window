@@ -1013,7 +1013,7 @@ static void changes_checked(void)
 
 // The wide surface after changes_checked, with two lamps and two boxes, drawn whole four times. The first draw lights
 // each tile, the second keeps the light, and the third reads it. A box that moves lights only the tiles of its shadow
-// again. A color of the content that changes lights no tile again
+// again
 static void kept_checked(void)
 {
     CompositorProfile profile = {.clock_ns = clock_read};
@@ -1057,6 +1057,101 @@ static void kept_checked(void)
     (void)wide_composed(0u);
     wide_whole(1u);
     cli_check(drawn && (wide_apart(0u, 0u) == 0u), "a lamp that changes gives its new light");
+}
+
+// The content of the wide surface recorded as a white fill and a capsule of `color` at `x`, 40, with the shadow role
+// `shadow`. The layer after it holds a capsule at `caster_x`, 150, that goes into the planes of the content alone
+static int wide_recorded(embed_u32 color, embed_i32 x, embed_u32 shadow, embed_i32 caster_x)
+{
+    const embed_u32 other = COMPOSITOR_CONTENT + 1u;
+    EMBED_CALL(compositor_compositor_record.begin, CompositorLayerCfg, .compositor = &s_compositor, .surface = 0u,
+               .layer = COMPOSITOR_CONTENT);
+    int recorded = EMBED_CALL(compositor_compositor_record.fill, CompositorFillCfg, .compositor = &s_compositor,
+                              .surface = 0u, .layer = COMPOSITOR_CONTENT, .x = 0, .y = 0,
+                              .width = COMPOSITOR_FIXED(WIDE), .height = COMPOSITOR_FIXED(WIDE), .color = 0xffffffffu);
+    recorded &= EMBED_CALL(compositor_compositor_record.capsule, CompositorCapsuleCfg, .compositor = &s_compositor,
+                           .surface = 0u, .layer = COMPOSITOR_CONTENT, .x0 = COMPOSITOR_FIXED(x),
+                           .y0 = COMPOSITOR_FIXED(40), .x1 = COMPOSITOR_FIXED(x + 20), .y1 = COMPOSITOR_FIXED(60),
+                           .radius = COMPOSITOR_FIXED(8), .color = color, .shadow = shadow, .cutoff = 26u);
+    (void)EMBED_CALL(compositor_compositor_record.end, CompositorLayerCfg, .compositor = &s_compositor, .surface = 0u,
+                     .layer = COMPOSITOR_CONTENT);
+    EMBED_CALL(compositor_compositor_record.begin, CompositorLayerCfg, .compositor = &s_compositor, .surface = 0u,
+               .layer = other);
+    recorded &= EMBED_CALL(compositor_compositor_record.capsule, CompositorCapsuleCfg, .compositor = &s_compositor,
+                           .surface = 0u, .layer = other, .x0 = COMPOSITOR_FIXED(caster_x), .y0 = COMPOSITOR_FIXED(150),
+                           .x1 = COMPOSITOR_FIXED(caster_x + 20), .y1 = COMPOSITOR_FIXED(170),
+                           .radius = COMPOSITOR_FIXED(8), .color = 0xff204060u, .shadow = COMPOSITOR_SHADOW_SELF,
+                           .cutoff = 26u, .caster_layers = 1u << COMPOSITOR_CONTENT);
+    (void)EMBED_CALL(compositor_compositor_record.end, CompositorLayerCfg, .compositor = &s_compositor, .surface = 0u,
+                     .layer = other);
+    return recorded;
+}
+
+// The wide surface whole into the first raster, and then three times the three tiles that the capsules move in. The
+// pool has a light tile for each light of those tiles. Thus the lamps keep their light there, and the last draw reads
+// it
+static int wide_settled(void)
+{
+    wide_whole(0u);
+    int drawn = 1;
+    for (embed_u32 at = 0u; at < 3u; at += 1u)
+    {
+        EMBED_CALL(compositor_compositor.damage, CompositorDamageCfg, .compositor = &s_compositor, .surface = 0u,
+                   .rect = {64, 0, 64, 192});
+        drawn &= wide_composed(0u) == 3u;
+    }
+    return drawn;
+}
+
+// A kept light reads the alpha of the commands of its layer and of the casters of each layer. A command that changes
+// its color alone keeps each light. A command that moves or takes another role gives the pixels of a whole draw.
+// So does a caster of another layer that moves. The lamps read normals too
+static void kept_commands_checked(void)
+{
+    CompositorProfile profile = {.clock_ns = clock_read};
+    CompositorLamp lamps[2] = {wide_lamp(1u), wide_lamp(0u)};
+    lamps[0].layers = TEST_ALL | (1u << (COMPOSITOR_CONTENT + 1u));
+    lamps[0].normals = COMPOSITOR_NORMALS_FAST;
+    lamps[0].normal_distance = 30.0f;
+    lamps[1].x = 200.5f;
+    CompositorEdge edges[4];
+    wide_box(edges, 0u, 30.0f, 200.0f);
+    int drawn = wide_recorded(0xff806040u, 88, COMPOSITOR_SHADOW_UNSHADOWED, 74) &&
+                lamps_set(lamps, 2u, EMBED_NULL, 0u) && casters_set(edges, 4u) && wide_settled();
+    s_compositor.profile = &profile;
+    drawn &= wide_recorded(0xff40c0ffu, 88, COMPOSITOR_SHADOW_UNSHADOWED, 74) && (wide_composed(0u) > 0u);
+    s_compositor.profile = EMBED_NULL;
+    wide_whole(1u);
+    cli_check(drawn && (profile.lamps_lit > 0u) && (profile.lamps_kept == profile.lamps_lit) &&
+                  (wide_apart(0u, 0u) == 0u),
+              "a command that changes its color alone lights no tile again");
+    const embed_u32 color[3] = {0xff40c0ffu, 0xff40c0ffu, 0x80206080u};
+    const embed_i32 place = 97;
+    const embed_u32 role[3] = {COMPOSITOR_SHADOW_UNSHADOWED, COMPOSITOR_SHADOW_SELF, COMPOSITOR_SHADOW_SELF};
+    int same = 1;
+    for (embed_u32 at = 0u; at < 3u; at += 1u)
+    {
+        drawn &= wide_settled() && wide_recorded(color[at], place, role[at], 74) && (wide_composed(0u) > 0u);
+        wide_whole(1u);
+        same &= wide_apart(0u, 0u) == 0u;
+    }
+    cli_check(drawn && same, "a command that moves, or takes another role or alpha, gives its new light");
+    drawn = wide_settled() && wide_recorded(color[2], place, role[2], 88) && (wide_composed(0u) > 0u);
+    wide_whole(1u);
+    cli_check(drawn && (wide_apart(0u, 0u) == 0u),
+              "a caster of another layer that moves gives its new shadow, and its own layer its new normals");
+    EMBED_CALL(compositor_compositor_record.begin, CompositorLayerCfg, .compositor = &s_compositor, .surface = 0u,
+               .layer = COMPOSITOR_CONTENT + 1u);
+    (void)EMBED_CALL(compositor_compositor_record.end, CompositorLayerCfg, .compositor = &s_compositor, .surface = 0u,
+                     .layer = COMPOSITOR_CONTENT + 1u);
+    EMBED_CALL(compositor_compositor_record.begin, CompositorLayerCfg, .compositor = &s_compositor, .surface = 0u,
+               .layer = COMPOSITOR_CONTENT);
+    (void)EMBED_CALL(compositor_compositor_record.fill, CompositorFillCfg, .compositor = &s_compositor, .surface = 0u,
+                     .layer = COMPOSITOR_CONTENT, .x = 0, .y = 0, .width = COMPOSITOR_FIXED(WIDE),
+                     .height = COMPOSITOR_FIXED(WIDE), .color = 0xffffffffu);
+    (void)EMBED_CALL(compositor_compositor_record.end, CompositorLayerCfg, .compositor = &s_compositor, .surface = 0u,
+                     .layer = COMPOSITOR_CONTENT);
+    wide_whole(0u);
 }
 
 // A spot lights its cone and nothing out of it, for narrow and wide cones that face eight ways. A box that moves out of
@@ -1249,6 +1344,7 @@ void test_compositor_lamp_checks(void)
     profiles_checked();
     changes_checked();
     kept_checked();
+    kept_commands_checked();
     cones_checked();
     lanes_checked();
     window_checks_ended();

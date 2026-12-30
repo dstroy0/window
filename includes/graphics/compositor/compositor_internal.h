@@ -181,6 +181,9 @@ embed_u32 compositor_sprite_texel(const CompositorCommand *command, const Compos
 // and is 1 (compositor.c)
 int compositor_record(Compositor *compositor, embed_u32 surface_index, embed_u32 layer_index,
                       const CompositorCommand *command);
+// The pixels of the tile `rect` that the command `command` covers, into `part_out`. 1, or 0 where it misses the tile
+// (compositor.c)
+int compositor_part_box(const CompositorPartCfg *args);
 // The command `command` of the layer `layer_read` drawn into the target, cut to the tile `rect`, as a compose draws it.
 // `part_out` takes the pixels that it covers, both ends in. The result is 1, or 0 where it misses the tile and draws
 // nothing (compositor.c)

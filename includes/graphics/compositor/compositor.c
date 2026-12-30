@@ -1178,7 +1178,7 @@ EMBED_INLINE void compositor_run_draw(const CompositorCtx *args)
     }
 }
 
-int compositor_part_draw(const CompositorPartCfg *args)
+int compositor_part_box(const CompositorPartCfg *args)
 {
     const CompositorCommand *const command = args->command;
     // a tile's place is not negative and its number fits 16 bits
@@ -1201,10 +1201,26 @@ int compositor_part_draw(const CompositorPartCfg *args)
     {
         return 0;
     }
+    *args->part_out = (CompositorRect){left, top, right - left + 1, bottom - top + 1};
+    return 1;
+}
+
+int compositor_part_draw(const CompositorPartCfg *args)
+{
+    const CompositorCommand *const command = args->command;
+    CompositorRect part = {0, 0, 0, 0};
+    if (!compositor_part_box(&(CompositorPartCfg){.command = command, .rect = args->rect, .part_out = &part}))
+    {
+        return 0;
+    }
     if (args->part_out != EMBED_NULL)
     {
-        *args->part_out = (CompositorRect){left, top, right - left + 1, bottom - top + 1};
+        *args->part_out = part;
     }
+    const embed_i32 left = part.x;
+    const embed_i32 top = part.y;
+    const embed_i32 right = part.x + part.width - 1;
+    const embed_i32 bottom = part.y + part.height - 1;
     if (command->type == COMPOSITOR_FILL)
     {
         EMBED_CALL(compositor_fill_draw, CompositorCtx, .command = command, .target = args->target,
