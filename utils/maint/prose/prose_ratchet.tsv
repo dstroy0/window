@@ -93,13 +93,6 @@ utils/maint/texbuild/math_hazards.py	17
 utils/maint/texbuild/theory_tex.py	15
 utils/maint/tree/write_survey.py	17
 utils/maint/who/who_table.py	4
-utils/test/harness_evidence.py	2
-utils/test/harness_record.py	21
 utils/test/harness_sonarqube.py	7
-utils/test/harness_window_test.py	5
 utils/test/harness_wsl.py	23
-utils/test/motion_read.py	26
-utils/test/motion_report.py	5
-utils/test/test_motion_read.py	2
-utils/test/window_cpu.ps1	1
 utils/tools/findroot.py	3

@@ -3,9 +3,6 @@
 """harness.py build and harness.py source: the builds of the window's program and MMgr's suites. Also the reads of
 the C sources by the compiler and the tools of the linker.
 
-    Run `harness.py build gui` to build the release program of the window. It first ends each window that runs it.
-    Run `harness.py build cli [TARGET]` to build the program of the command line, with its debug information.
-    Run `harness.py build image` to build the Linux test image from ui/test/docker.
 
     Run `harness.py build mmgr [--suffix S] [--flags F] [--tests R]` to build MMgr's Unity suites under
     build/mmgr_tests<S>. It gives the owner queue the room that orior gives it. It runs the accuracy suites, or
@@ -61,7 +58,6 @@ import harness_lift  # noqa: E402
 import harness_part  # noqa: E402
 import harness_change  # noqa: E402
 import harness_includes  # noqa: E402
-import harness_reaches  # noqa: E402
 import harness_move  # noqa: E402
 import harness_rename  # noqa: E402
 import harness_unity  # noqa: E402
@@ -94,54 +90,6 @@ def tail(path, count):
 def grep(path, pattern, count):
     with open(path, encoding="utf-8", errors="replace") as retained:
         return [line.rstrip("\n") for line in retained if re.search(pattern, line)][:count]
-
-
-def cmd_build_gui(a):
-    import harness_window
-
-    if os.name == "nt":
-        harness_window.windows_ended()
-    import harness_cli
-
-    log = os.path.join(BUILD, "gui_build.log")
-    with open(log, "wb") as out:
-        built = subprocess.run([harness_cli.bash(), os.path.join(ROOT, "ui", "cli", "build.sh"), "window"], cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
-    return built_reported(log, built)
-
-
-def built_reported(log, built):
-    """The report of a run of ui/cli/build.sh from its log: 0 where it built, 1 where it did not.
-
-    ui/cli/build_needs.sh starts each line of its list with "  needs:", and the report shows all of them. A build
-    that stopped on the list shows the list alone, because the list tells what to do. A build that failed for another
-    reason also shows its errors. A note of the list, such as the note on lld, does not hide them.
-    """
-    needs = grep(log, r"^  needs:", 60)
-    if needs:
-        print("\n".join(needs))
-    if built.returncode != 0:
-        if not (needs and needs[-1].endswith("Then run the build again.")):
-            print("\n".join(grep(log, r"^error", 5)))
-            print(tail(log, 3), end="")
-        return 1
-    print(tail(log, 1), end="")
-    return 0
-
-
-def cmd_build_cli(a):
-    """The command line's program, its debug information kept in a file next to it, for the host or for `a.target`."""
-    import harness_window
-
-    # a window runs the program as its session's far end, and Windows writes no program that is running
-    if os.name == "nt":
-        harness_window.windows_ended()
-    import harness_cli
-
-    log = os.path.join(BUILD, "cli_build.log")
-    words = [harness_cli.bash(), os.path.join(ROOT, "ui", "cli", "build.sh")] + ([a.target] if a.target else [])
-    with open(log, "wb") as out:
-        built = subprocess.run(words, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
-    return built_reported(log, built)
 
 
 def cmd_build_tessera(a):
@@ -198,18 +146,6 @@ TEST_IMAGE = "orior-test-window"
 TIDY_CHECKS = "clang-analyzer-*,bugprone-*,cert-*,concurrency-*,performance-*,misc-*,-misc-include-cleaner,-bugprone-easily-swappable-parameters,-misc-no-recursion"
 TIDY_OUT = "build/sonarqube/clang-tidy.txt"
 CPPCHECK_OUT = "build/sonarqube/cppcheck.xml"
-
-
-def cmd_build_image(a):
-    """The Linux test image built from ui/test/docker, the one the window's suite runs in and the C analysis runs in."""
-    log = os.path.join(BUILD, "image_build.log")
-    with open(log, "wb") as out:
-        built = subprocess.run(["docker", "build", "-t", TEST_IMAGE, os.path.join(ROOT, "ui", "test", "docker")], cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
-    if built.returncode != 0:
-        print(tail(log, 12), end="")
-        return 1
-    print(tail(log, 1), end="")
-    return 0
 
 
 def cmd_source_tidy(a):
@@ -1060,11 +996,6 @@ def register(sub):
     """The build and source groups' commands added to harness.py's subparsers."""
     group = sub.add_parser("build", help="the window's program and MMgr's suites built")
     build = group.add_subparsers(dest="command", required=True)
-    p = build.add_parser("gui", help="the window's release program, every window running from it ended first")
-    p.set_defaults(fn=cmd_build_gui)
-    p = build.add_parser("cli", help="the command line's program, its debug information next to it, every window ended first")
-    p.add_argument("target", nargs="?", default="", help="the target triple, the host's where none is named")
-    p.set_defaults(fn=cmd_build_cli)
     p = build.add_parser("tessera", help="the system's tessera daemon and tessera_run, built and published to build/tessera_host")
     p.set_defaults(fn=cmd_build_tessera)
     p = build.add_parser("mmgr", help="MMgr's Unity suites built and the accuracy suites run")
@@ -1072,8 +1003,6 @@ def register(sub):
     p.add_argument("--flags", default="", help="C flags past the tree's own")
     p.add_argument("--tests", default=".", help="the suites run, as ctest matches their names; every suite built by default")
     p.set_defaults(fn=cmd_build_mmgr)
-    p = build.add_parser("image", help="the Linux test image built from ui/test/docker")
-    p.set_defaults(fn=cmd_build_image)
 
     group = sub.add_parser("source", help="the C sources read by the compiler and the linker's tools")
     source = group.add_subparsers(dest="command", required=True)
@@ -1125,6 +1054,5 @@ def register(sub):
     harness_move.register(source)
     harness_change.register_source(source)
     harness_includes.register(source)
-    harness_reaches.register(source)
     harness_lift.register(source)
     harness_part.register(source)

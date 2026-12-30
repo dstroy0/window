@@ -36,17 +36,3 @@ utils/maint/repotools/docs/docs_maint/quotes.py	for when you want it held.	for w
 utils/maint/texbuild/submission_package.py	One wording reaches every research paper, held	One wording reaches every research paper, retained
 utils/maint/texbuild/theory_tex.py	to a file held back	to a file withheld
 utils/maint/tree/write_survey.py	whatever local name held the repository root	whatever local name contained the repository root
-utils/test/harness_container.py	Apple's licence for macOS	Apple's license for macOS
-utils/test/motion_read.py	frames held still inside it	frames retained still inside it
-utils/test/motion_read.py	match held to each other.	match paired with each other.
-utils/test/motion_read.py	What it is held to on its own:	What it is checked against on its own:
-utils/test/motion_read.py	A frame held still,	A frame retained still,
-utils/test/motion_read.py	What one motion is held to on its own.	What one motion is checked against on its own.
-utils/test/motion_read.py	the motion about a held step	the motion about a paused step
-utils/test/motion_read.py	a step held still or	a step retained still or
-utils/test/motion_read.py	    neither, so two such steps	    neither, and two such steps
-utils/test/motion_report.py	`ease` in grey	`ease` in gray
-utils/test/motion_report.py	A pair the reading held to each other	A pair the reading paired with each other
-utils/test/motion_report.py	to 1.15 so an overshoot	to 1.15 to let an overshoot
-utils/test/harness_cu.py	no C caller could spell	no C caller could write
-utils/test/harness_cu.py	checks, so one include path serves them all	checks, and one include path serves them all

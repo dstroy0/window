@@ -21,7 +21,7 @@ tessera_run, which admits it on the device's daemon, and the daemon decides what
     `harness.py run --host | --device`    each job on the host, with the suites that measure the device left out. Or
                                           each job on the device, which says to run with --host on a machine with none.
 
-    `harness.py build gui | cli | mmgr`   the window's and the command line's programs, and MMgr's suites, built.
+    `harness.py build mmgr`               MMgr's suites built, and the accuracy suites run.
     `harness.py build tessera`            the system's tessera daemon and tessera_run, built and published to
                                           build/tessera_host
                                           (harness_build.py).
@@ -34,25 +34,13 @@ tessera_run, which admits it on the device's daemon, and the daemon decides what
     `harness.py cli build | test | coverage`  the CLI built, its Unity suites run, and their coverage merged (harness_cli.py).
     `harness.py cli run -- WORD...`       one command of the CLI as built (harness_cli.py).
     `harness.py seal FILE...`             the seal of a table file, written and checked (harness_seal.py).
-    `harness.py cu wrappers | build`      every .cu given a thin wrapper, and nvcc builds the wrappers (harness_cu.py).
-    `harness.py container ...`            the window's systems as containers that stay up, each with its own copy of the
-                                          tree. They are Linux, Ubuntu on arm64, Raspberry Pi's Debian, Windows and
-                                          macOS (harness_container.py).
 
     `harness.py docs ste`                 every technical document checked against ASD-STE100 (harness_docs.py).
-    `harness.py doctor`                   what the CLI's suites need on this machine, what is not there, and how to get it
-                                          (harness_doctor.py).
-    `harness.py evidence r`               the R hypotheses' CSVs written from build/corpora and each script run (harness_evidence.py).
-    `harness.py lng witness`              every target table's probes run through its tool, each witness cell written (harness_lng.py).
-    `harness.py lng prove`                the ladder cases and the matrix rows into theory/lng, and its Lean proofs built (harness_lng.py).
 
     `harness.py source ...`               the C sources read by the compiler and the linker's tools (harness_build.py).
     `harness.py push`                     main rebased onto origin/main, the source table joined, and pushed (harness_push.py).
-    `harness.py services up | status | down`  the servers that the CLI's suites sign in to, as containers of this
-                                          machine's Docker: PostgreSQL, MySQL, MariaDB and an ssh hop (harness_services.py).
 
     `harness.py sonarqube ...`            the server's project, scan and duplications (harness_sonarqube.py).
-    `harness.py window ...`               the released window started, ended, pictured, measured, its suite run (harness_window.py).
     `harness.py wsl ...`                  the ext4 test volume under WSL, the tree copied onto it, commands run there (harness_wsl.py).
 
 Every invocation is a line of build/harness/harness.log: when it began, the command line, its exit code, its
@@ -113,21 +101,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harness_arith  # noqa: E402
 import harness_build  # noqa: E402
 import harness_cli  # noqa: E402
-import harness_container  # noqa: E402
-import harness_cu  # noqa: E402
 import harness_docs  # noqa: E402
-import harness_doctor  # noqa: E402
-import harness_evidence  # noqa: E402
 import harness_exact_types  # noqa: E402
-import harness_lng  # noqa: E402
 import harness_mirror  # noqa: E402
 import harness_wsl  # noqa: E402
 import harness_push  # noqa: E402
 import harness_seal  # noqa: E402
-import harness_services  # noqa: E402
 import harness_unity  # noqa: E402
 import harness_sonarqube  # noqa: E402
-import harness_window  # noqa: E402
 
 ROOT = findroot.root()
 TABLE = findroot.at("utils", "test", "test_matrix.json")
@@ -946,7 +927,7 @@ def build_parser():
     place.add_argument("--host", action="store_true", help="run each job on the host; a suite that measures the device is left out")
     place.add_argument("--device", action="store_true", help="run each job on the device, which the machine must have")
     p.set_defaults(fn=cmd_run)
-    for module in (harness_arith, harness_build, harness_cli, harness_container, harness_cu, harness_docs, harness_doctor, harness_evidence, harness_exact_types, harness_lng, harness_mirror, harness_push, harness_seal, harness_services, harness_sonarqube, harness_window, harness_wsl):
+    for module in (harness_arith, harness_build, harness_cli, harness_docs, harness_exact_types, harness_mirror, harness_push, harness_seal, harness_sonarqube, harness_wsl):
         module.register(sub)
     return ap
 

@@ -295,19 +295,7 @@ def cmd_cli_coverage_build(a):
 
 
 def cmd_cli_coverage_test(a):
-    code = harness_unity.coverage_ran(ROOT, a.names)
-    if a.names:
-        return code
-    # The window's checks run too, built for coverage, for the lines of the window and the view that no suite of the CLI
-    # reaches. They take the display that the caller gives, as `window check` does. The scan's job gives a virtual one
-    # through xvfb-run, as the job of ui.yml does
-    import harness_window
-
-    env = dict(harness_unity.suite_env(), ORIOR_COVERAGE="1")
-    seen = []
-    ran = streamed([bash(), harness_window.GUI_CHECKS], seen=seen, env=env)
-    failed, failing, _ = checks_summed("window check", "".join(seen), ran)
-    return code or ran or (1 if (failed or failing) else 0)
+    return harness_unity.coverage_ran(ROOT, a.names)
 
 
 def cmd_cli_coverage_report(a):
