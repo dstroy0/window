@@ -1,23 +1,22 @@
 # window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 # SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
-"""harness.py mirror: the suites under utils/test, one for each source of src, includes, ui, examples and evidence.
+"""harness.py mirror: the suites under utils/test. Each source has one, in the top folders that the tree has among src,
+includes, ui, examples and evidence.
 
 Each suite is at its source's own path.
 
-    harness.py mirror list [--under ui/cli] [--astray]
+    harness.py mirror list [--under includes] [--astray]
 
     harness.py mirror write PATH...
 
-    harness.py mirror write --all [--under ui/cli]
+    harness.py mirror write --all [--under includes]
 
 The command `list` gives each folder's sources with a suite and without one. With --astray, it also gives each suite
 that is at no source's path. The command `write` writes the suite of each source named where it has none, with its
 Unity runner. With --all, it writes the suite of each source that has none.
 
-The suite of the source ui/cli/src/editor/cli_pages.c is utils/test/ui/cli/src/editor/test_cli_pages/test_cli_pages.c,
-as the suites of MMgr's test/unit are at the paths of its sources. A suite of ui/gui links the window's archive ahead of the
-library (harness_unity.py). A .cu source has a suite in a .cu that nvcc compiles. The
-call writes a suite only where none is. A suite that it writes holds one case that Unity ignores and names the source.
+The suite of the source includes/a/b.c is utils/test/includes/a/test_b/test_b.c, as the suites of MMgr's test/unit
+are at the paths of its sources. A .cu source has a suite in a .cu that nvcc compiles. The call writes a suite only where none is. A suite that it writes holds one case that Unity ignores and names the source.
 Thus the run counts each source that has no case yet, and no ignored case passes for a test.
 
 MMgr and embedded_types have their own suites and scans, and they have no suite here. The test folders of an example
@@ -35,7 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import harness_unity  # noqa: E402
 
-TOPS = ("src", "includes", "ui", "examples", "evidence")
+TOPS = tuple(top for top in ("src", "includes", "ui", "examples", "evidence") if os.path.isdir(os.path.join(findroot.root(), top)))
 SUITES = os.path.join("utils", "test")
 SOURCES = (".c", ".cu", ".cpp")
 # the folders that are not sources of the scan, as sonar-project.properties sets them
@@ -182,7 +181,7 @@ def register(sub):
     group = sub.add_parser("mirror", help="one suite under utils/test for each source, at the source's own path")
     mirror = group.add_subparsers(dest="cmd", required=True)
     p = mirror.add_parser("list", help="the sources with a suite and without one, by folder")
-    p.add_argument("--under", default=None, help="a folder from the top of the tree, such as ui/cli")
+    p.add_argument("--under", default=None, help="a folder from the top of the tree, such as includes")
     p.add_argument("--astray", action="store_true", help="also print each suite that is at no source's path")
     p.set_defaults(fn=cmd_list)
     p = mirror.add_parser("write", help="the suite of each source named, or of each source with none, written")

@@ -93,6 +93,5 @@ utils/maint/texbuild/math_hazards.py	17
 utils/maint/texbuild/theory_tex.py	15
 utils/maint/tree/write_survey.py	17
 utils/maint/who/who_table.py	4
-utils/test/harness_sonarqube.py	7
 utils/test/harness_wsl.py	23
 utils/tools/findroot.py	3
