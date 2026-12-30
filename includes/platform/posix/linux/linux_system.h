@@ -50,6 +50,13 @@ void x11_system_display_max(const SystemWidthCfg *args);
 unsigned int x11_system_areas(const SystemAreasCfg *args);
 int x11_system_refresh_wait(void);
 
+// The bytes of the name of a program, with its end
+#define LINUX_PROGRAM_NAME_BYTES 256u
+// The file name of the program put into `name`, with its end, and its length. The answer is 0, and `name` is empty,
+// where the system gives no path. Each window has it as its WM_CLASS or as its app id. A desktop finds the entry of the
+// program by that name, and thus the icon that a taskbar shows
+embed_word linux_program_name(char name[LINUX_PROGRAM_NAME_BYTES]);
+
 // The calls of the body of Wayland, on its own record, as above. The first call gives 1 where a compositor answers on
 // the socket of the environment, which picks the body
 int wayland_system_ready(void);

@@ -39,6 +39,7 @@ typedef embed_u32 X11Id;
 #define X11_ATOM_WM_NAME 39u
 #define X11_ATOM_WM_NORMAL_HINTS 40u
 #define X11_ATOM_WM_SIZE_HINTS 41u
+#define X11_ATOM_WM_CLASS 67u
 #define X11_ATOM_WM_TRANSIENT_FOR 68u
 
 // the codes of the events, the top bit of a code taken off. The top bit marks an event that SendEvent made

@@ -37,6 +37,12 @@ static void wayland_window_init(WaylandSystem *system, const SystemPositionTitle
         wayland_put_string(wire, args->title);
         wayland_request_end(wire);
     }
+    char name[LINUX_PROGRAM_NAME_BYTES];
+    if ((linux_program_name(name) != 0u) && wayland_request(wire, system->toplevel, XDG_TOPLEVEL_SET_APP_ID))
+    {
+        wayland_put_string(wire, name);
+        wayland_request_end(wire);
+    }
     if (wayland_request(wire, system->toplevel, XDG_TOPLEVEL_SET_MIN_SIZE))
     {
         // The least size that the compositor drags the window to, as the X11 body asks it, in units. A window owned

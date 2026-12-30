@@ -16,6 +16,7 @@
 #if defined(__linux__)
 #include "linux_system.h"
 #include "memoria_operor/memoria_operor.h"
+#include "platform/platform.h"
 #include "text/messages/messages.h"
 
 #if !defined(LINUX_SYSTEM_X11_FIRST)
@@ -49,6 +50,26 @@ static int linux_body(void)
         }
     }
     return s_linux.body;
+}
+
+embed_word linux_program_name(char name[LINUX_PROGRAM_NAME_BYTES])
+{
+    char path[PATH_MAX_LEN];
+    const embed_word length = platform_program_path(path, EMBED_SIZEOF(path));
+    embed_word from = length;
+    while ((from > 0u) && (path[from - 1u] != '/'))
+    {
+        from -= 1u;
+    }
+    const embed_word bytes = length - from;
+    if ((bytes == 0u) || (bytes >= LINUX_PROGRAM_NAME_BYTES))
+    {
+        name[0] = '\0';
+        return 0u;
+    }
+    memor.cpy(&(MemoriaCfg){.dst = name, .src = &path[from], .bytes = bytes});
+    name[bytes] = '\0';
+    return bytes;
 }
 
 // the first record no window is on, cleared and taken: EMBED_NULL where every one is

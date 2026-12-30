@@ -1344,9 +1344,9 @@ static void system_event(const SystemX11Ctx *args)
     }
 }
 
-// The connection that the questions before the first window share, and the first window takes. An X server with no other
-// client resets as its last connection closes, and it drops a client that connects at that moment. Thus the connection
-// stays open from the first question on
+// The connection that the questions before the first window share, and the first window takes. An X server with no
+// other client resets as its last connection closes, and it drops a client that connects at that moment. Thus the
+// connection stays open from the first question on
 static X11Wire *s_first_display;
 
 static X11Wire *system_question_open(void)
@@ -1592,6 +1592,15 @@ EMBED_INLINE void system_window_init(const SystemX11Ctx *args)
     {
         x11_change_property(display, args->system->window, X11_ATOM_WM_NAME, X11_ATOM_STRING, 8u, args->title,
                             title_length);
+    }
+    // WM_CLASS holds the name of the window and then its class, each with its end. Both are the name of the program
+    char both[2u * LINUX_PROGRAM_NAME_BYTES];
+    const embed_word name_length = linux_program_name(both);
+    if (name_length != 0u)
+    {
+        memor.cpy(&(MemoriaCfg){.dst = &both[name_length + 1u], .src = both, .bytes = name_length + 1u});
+        x11_change_property(display, args->system->window, X11_ATOM_WM_CLASS, X11_ATOM_STRING, 8u, both,
+                            2u * (name_length + 1u));
     }
     // The least size that the window manager drags the window to, as XSetWMNormalHints writes PMinSize. That is the
     // flags, four words of the old place and size, then the least width and height. A window owned goes no smaller than

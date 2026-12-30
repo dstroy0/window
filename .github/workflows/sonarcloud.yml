@@ -63,7 +63,7 @@ jobs:
       - name: Linux libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev build-essential clang clangd lld llvm cmake ninja-build ruby xvfb labwc fonts-dejavu-core
+          sudo apt-get install -y libssl-dev build-essential clang clangd lld llvm cmake ninja-build ruby xvfb xdotool labwc wtype grim fonts-dejavu-core
 
       # Each .c and .h of includes gets an entry as clang compiles it, and the analyzer reads it. MMgr and
       # embedded_types get no entry. The sources are C alone, thus the database needs no CUDA toolkit.
