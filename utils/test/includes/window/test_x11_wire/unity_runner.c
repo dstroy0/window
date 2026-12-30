@@ -124,18 +124,18 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
 #endif
   UnityBegin("utils/test/includes/window/test_x11_wire/test_x11_wire.c");
   run_test(test_x11_wire_requests, "test_x11_wire_requests", 435);
-  run_test(test_x11_wire_images, "test_x11_wire_images", 469);
-  run_test(test_x11_wire_answers, "test_x11_wire_answers", 504);
-  run_test(test_x11_wire_properties, "test_x11_wire_properties", 558);
-  run_test(test_x11_wire_extensions, "test_x11_wire_extensions", 594);
-  run_test(test_x11_wire_raw_motion, "test_x11_wire_raw_motion", 677);
-  run_test(test_x11_wire_events, "test_x11_wire_events", 708);
-  run_test(test_x11_wire_event_ring, "test_x11_wire_event_ring", 772);
-  run_test(test_x11_wire_broken, "test_x11_wire_broken", 812);
-  run_test(test_x11_wire_keys, "test_x11_wire_keys", 876);
-  run_test(test_x11_wire_control, "test_x11_wire_control", 933);
-  run_test(test_x11_wire_open, "test_x11_wire_open", 971);
-  run_test(test_x11_wire_display_names, "test_x11_wire_display_names", 1031);
+  run_test(test_x11_wire_images, "test_x11_wire_images", 471);
+  run_test(test_x11_wire_answers, "test_x11_wire_answers", 508);
+  run_test(test_x11_wire_properties, "test_x11_wire_properties", 564);
+  run_test(test_x11_wire_extensions, "test_x11_wire_extensions", 602);
+  run_test(test_x11_wire_raw_motion, "test_x11_wire_raw_motion", 687);
+  run_test(test_x11_wire_events, "test_x11_wire_events", 720);
+  run_test(test_x11_wire_event_ring, "test_x11_wire_event_ring", 786);
+  run_test(test_x11_wire_broken, "test_x11_wire_broken", 828);
+  run_test(test_x11_wire_keys, "test_x11_wire_keys", 894);
+  run_test(test_x11_wire_control, "test_x11_wire_control", 953);
+  run_test(test_x11_wire_open, "test_x11_wire_open", 993);
+  run_test(test_x11_wire_display_names, "test_x11_wire_display_names", 1055);
 
   return UNITY_END();
 }
