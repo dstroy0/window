@@ -166,6 +166,11 @@ void wayland_system_run(WaylandSystem *system)
             break;
         }
         const int repeat_wait = wayland_repeat_due(display);
+        if (system->closed)
+        {
+            // the key that repeats closed the window, and no event has to come after that to end a wait
+            break;
+        }
         waited[0] = (KernelWait){wayland_wire_descriptor(display->wire), KERNEL_POLLIN, 0};
         waited[1] = (KernelWait){system->wake_pipe[0], KERNEL_POLLIN, 0};
         const unsigned int pads = EMBED_CALL(linux_pads_waits, LinuxPadsCfg, .waits = waited + 2);

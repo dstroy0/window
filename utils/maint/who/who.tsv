@@ -709,3 +709,5 @@ number	source
 0x02c4	utils/test/includes/window/test_wayland_keymap/unity_runner.c
 0x02c5	utils/test/includes/window/test_x11_wire/test_x11_wire.c
 0x02c6	utils/test/includes/window/test_x11_wire/unity_runner.c
+0x02c7	utils/test/includes/window/test_wayland_system/test_wayland_system.c
+0x02c8	utils/test/includes/window/test_wayland_system/unity_runner.c

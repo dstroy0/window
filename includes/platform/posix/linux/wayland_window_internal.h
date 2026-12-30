@@ -6,6 +6,8 @@
 // and the body's calls reach lies in wayland_present.c, wayland_input.c, wayland_pointer.c and wayland_system.c
 #ifndef WAYLAND_WINDOW_INTERNAL_H
 #define WAYLAND_WINDOW_INTERNAL_H
+// the records are of the calls of Linux, and the header has nothing for another system
+#if defined(__linux__)
 
 #include "../../../window/system.h"
 #include "../../../window/window_thread/window_thread_calls.h"
@@ -475,4 +477,5 @@ unsigned int wayland_clipboard_waits(KernelWait *waits);
 // the pipes of that wait that have room, written to
 void wayland_clipboard_ready(const KernelWait *waits, unsigned int count);
 
+#endif
 #endif
