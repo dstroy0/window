@@ -23,8 +23,10 @@ struct System
 };
 
 // The calls of the body of X11. Each takes its own record, and does what the call of system.h of the same name does
-// 1 where an X server answers
+// 1 where an X server answers. The connection stays open for the first window, and the second call closes it where the
+// program opens no window of X11
 int x11_system_ready(void);
+void x11_system_ready_end(void);
 X11System *x11_system_open(const SystemPositionTitleCfg *args);
 X11System *x11_system_owner_open(const SystemPositionTitleCfg *args, X11System *owner);
 void x11_system_run(X11System *system);

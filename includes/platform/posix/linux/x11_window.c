@@ -1338,18 +1338,54 @@ static void system_event(const SystemX11Ctx *args)
     }
 }
 
+// The connection that the questions before the first window share, and the first window takes. An X server with no other
+// client resets as its last connection closes, and it drops a client that connects at that moment. Thus the connection
+// stays open from the first question on
+static X11Wire *s_first_display;
+
+static X11Wire *system_question_open(void)
+{
+    if (s_first_display == EMBED_NULL)
+    {
+        s_first_display = x11_wire_open();
+    }
+    return s_first_display;
+}
+
+// the end of a question: a window that is open has a connection of its own, and the shared one closes
+static void system_question_close(void)
+{
+    for (unsigned int at = 0u; at < SYSTEM_WINDOWS; at += 1u)
+    {
+        if (s_systems[at].taken)
+        {
+            x11_system_ready_end();
+            return;
+        }
+    }
+}
+
+void x11_system_ready_end(void)
+{
+    if (s_first_display != EMBED_NULL)
+    {
+        x11_wire_close(s_first_display);
+        s_first_display = EMBED_NULL;
+    }
+}
+
 void x11_system_display_max(const SystemWidthCfg *args)
 {
     *args->width = 0u;
     *args->height = 0u;
-    X11Wire *const display = x11_wire_open();
+    X11Wire *const display = system_question_open();
     if (display == EMBED_NULL)
     {
         return;
     }
     *args->width = x11_wire_screen(display)->width;
     *args->height = x11_wire_screen(display)->height;
-    x11_wire_close(display);
+    system_question_close();
 }
 
 // The monitors of the screen into `monitors`, as many as MONITORS, the primary first: their count. RandR's list
@@ -1377,14 +1413,14 @@ unsigned int x11_system_areas(const SystemAreasCfg *args)
     {
         return 0u;
     }
-    X11Wire *const display = x11_wire_open();
+    X11Wire *const display = system_question_open();
     if (display == EMBED_NULL)
     {
         return 0u;
     }
     X11Rectangle monitors[MONITORS];
     const unsigned int listed = system_monitors_read(display, monitors);
-    x11_wire_close(display);
+    system_question_close();
     const unsigned int count = (listed < args->max) ? listed : args->max;
     for (unsigned int at = 0u; at < count; at += 1u)
     {
@@ -1576,12 +1612,11 @@ EMBED_INLINE void system_window_init(const SystemX11Ctx *args)
 
 int x11_system_ready(void)
 {
-    X11Wire *const display = x11_wire_open();
-    if (display == EMBED_NULL)
+    if (system_question_open() == EMBED_NULL)
     {
         return 0;
     }
-    x11_wire_close(display);
+    system_question_close();
     return 1;
 }
 
@@ -1595,7 +1630,8 @@ X11System *x11_system_open(const SystemPositionTitleCfg *args)
     }
     system->events = args->events;
     system->context = args->context;
-    system->display = x11_wire_open();
+    system->display = system_question_open();
+    s_first_display = EMBED_NULL;
     if (system->display == EMBED_NULL)
     {
         system->taken = 0;

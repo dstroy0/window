@@ -43,6 +43,10 @@ static int linux_body(void)
     {
         const int x11 = (LINUX_SYSTEM_X11_FIRST != 0) && x11_system_ready() && !wayland_system_scaled();
         s_linux.body = (!x11 && wayland_system_ready()) ? LINUX_BODY_WAYLAND : LINUX_BODY_X11;
+        if (s_linux.body == LINUX_BODY_WAYLAND)
+        {
+            x11_system_ready_end();
+        }
     }
     return s_linux.body;
 }
