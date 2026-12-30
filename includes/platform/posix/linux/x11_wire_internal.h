@@ -5,6 +5,7 @@
 #ifndef X11_WIRE_INTERNAL_H
 #define X11_WIRE_INTERNAL_H
 
+#if defined(__linux__)
 #include "cellularum_laboro/cellularum_laboro.h"
 #include "embed_dispatch_layout.h"
 #include "endian/endian.h"
@@ -108,5 +109,7 @@ int x11_request(X11Wire *wire, unsigned int opcode, unsigned int data, unsigned 
 void x11_reply_done(X11Wire *wire);
 unsigned long long x11_reply_take(X11Wire *wire, void *out, unsigned long long count);
 int x11_reply(X11Wire *wire, embed_u64 sequence, unsigned char head[32]);
+
+#endif
 
 #endif

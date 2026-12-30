@@ -8,11 +8,12 @@
 #ifndef WAYLAND_KEYMAP_H
 #define WAYLAND_KEYMAP_H
 
+#if defined(__linux__)
 #include "embed_types.h"
 #include "x11_wire.h"
 
-// The state bit that stands for a group other than the first. The core protocol has no group in its state: a key of
-// two groups shifts to its second pair of columns where a modifier of Mode_switch is down. The bit lies past the 8
+// The state bit that stands for a group other than the first. The core protocol has no group in its state. A key
+// of two groups shifts to its second pair of columns where a modifier of Mode_switch is down. The bit lies past the 8
 // modifiers and the 5 buttons, where no modifier of the compositor's mask reaches
 #define WAYLAND_KEYMAP_GROUP_BIT (1u << 13u)
 
@@ -24,5 +25,7 @@ int wayland_keymap_read(X11Keys *keys, const char *text, embed_word bytes);
 // index the keymap's modifiers, and the first 8 are the real ones in their order: Shift, Lock, Control, then Mod1 to
 // Mod5
 unsigned int wayland_keymap_state(embed_u32 depressed, embed_u32 latched, embed_u32 locked, embed_u32 group);
+
+#endif
 
 #endif
