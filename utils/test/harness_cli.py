@@ -239,6 +239,17 @@ def suite_library_built(target, env, suffix=""):
     return os.path.join(ROOT, "build", "suites", target + suffix, "libsuites.a")
 
 
+def sanitized_library_built(target, env, sanitize):
+    """The library of the suites under the sanitizer `sanitize`, with the entry of a sanitized suite, built on Linux through
+    utils/test/support/sanitized_library.sh. Its path, or None where the build failed."""
+    script = os.path.join(ROOT, "utils", "test", "support", "sanitized_library.sh").replace("\\", "/")
+    code = streamed([bash(), script, "."], env=env)
+    if code != 0:
+        print("the build of the sanitized library ended with %d" % code, flush=True)
+        return None
+    return os.path.join(ROOT, "build", "suites", target + "-" + sanitize, "libsuites.a")
+
+
 def own_or_named(a):
     """The names of the suites that the call asks for: those named, else with `--own` those of this repository alone. An
     empty list asks for every suite."""
@@ -258,7 +269,7 @@ def cmd_cli_test(a):
         """impero's library built for `target` through ui/cli/build.sh, and the window's archive where `window` is true:
         impero's archive, or None where a build failed."""
         if not os.path.isfile(os.path.join(ROOT, CLI_BUILD)):
-            return suite_library_built(target, build_env)
+            return sanitized_library_built(target, build_env, a.sanitize) if a.sanitize else suite_library_built(target, build_env)
         code = streamed([bash(), CLI_BUILD, "library", target], env=build_env)
         if code != 0:
             print("the library's build ended with %d" % code, flush=True)
