@@ -246,6 +246,7 @@ EMBED_INLINE embed_u64 compositor_room_surface_bytes(const CompositorRoomCfg *ar
 {
     return COMPOSITOR_ALIGNED((embed_u64)args->lamps * EMBED_SIZEOF(CompositorLamp)) +
            COMPOSITOR_ALIGNED((embed_u64)args->lamps * EMBED_SIZEOF(CompositorRect)) +
+           COMPOSITOR_ALIGNED((embed_u64)args->lamps * COMPOSITOR_CURVES * EMBED_SIZEOF(CompositorCurve)) +
            COMPOSITOR_ALIGNED((embed_u64)args->points * EMBED_SIZEOF(CompositorPoint)) +
            COMPOSITOR_ALIGNED((embed_u64)args->edges * EMBED_SIZEOF(CompositorEdge));
 }
@@ -292,6 +293,8 @@ int compositor_lamp_roomed(const CompositorRoomCfg *args)
         place += COMPOSITOR_ALIGNED((embed_u64)args->lamps * EMBED_SIZEOF(CompositorLamp));
         CompositorRect *const lamp_box = (CompositorRect *)(void *)place;
         place += COMPOSITOR_ALIGNED((embed_u64)args->lamps * EMBED_SIZEOF(CompositorRect));
+        CompositorCurve *const lamp_curve = (CompositorCurve *)(void *)place;
+        place += COMPOSITOR_ALIGNED((embed_u64)args->lamps * COMPOSITOR_CURVES * EMBED_SIZEOF(CompositorCurve));
         CompositorPoint *const point = (CompositorPoint *)(void *)place;
         place += COMPOSITOR_ALIGNED((embed_u64)args->points * EMBED_SIZEOF(CompositorPoint));
         CompositorEdge *const edge = (CompositorEdge *)(void *)place;
@@ -303,6 +306,8 @@ int compositor_lamp_roomed(const CompositorRoomCfg *args)
                        .bytes = (embed_u64)surface->lamps * EMBED_SIZEOF(CompositorLamp));
             EMBED_CALL(memor.cpy, MemoriaCfg, .dst = lamp_box, .src = surface->lamp_box,
                        .bytes = (embed_u64)surface->lamps * EMBED_SIZEOF(CompositorRect));
+            EMBED_CALL(memor.cpy, MemoriaCfg, .dst = lamp_curve, .src = surface->lamp_curve,
+                       .bytes = (embed_u64)surface->lamps * COMPOSITOR_CURVES * EMBED_SIZEOF(CompositorCurve));
         }
         if (surface->points != 0u)
         {
@@ -316,6 +321,7 @@ int compositor_lamp_roomed(const CompositorRoomCfg *args)
         }
         surface->lamp = lamp;
         surface->lamp_box = lamp_box;
+        surface->lamp_curve = lamp_curve;
         surface->point = point;
         surface->edge = edge;
     }
@@ -323,6 +329,7 @@ int compositor_lamp_roomed(const CompositorRoomCfg *args)
     {
         compositor->surface[at].lamp = EMBED_NULL;
         compositor->surface[at].lamp_box = EMBED_NULL;
+        compositor->surface[at].lamp_curve = EMBED_NULL;
         compositor->surface[at].point = EMBED_NULL;
         compositor->surface[at].edge = EMBED_NULL;
     }

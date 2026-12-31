@@ -24,7 +24,7 @@
 
 static unsigned char s_block[1u << 22u];
 // two rooms of the lamps: the first that the compositor takes, and the room that it moves into
-static unsigned char s_room[2][1u << 16u];
+static unsigned char s_room[2][1u << 18u];
 static Compositor s_compositor;
 static embed_u32 s_raster[TEST_WIDTH * TEST_HEIGHT];
 static const embed_u32 s_image[4] = {0xff404040u, 0xff404040u, 0xff404040u, 0xff404040u};

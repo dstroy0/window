@@ -45,6 +45,47 @@ typedef struct
     int *empty_out;
 } CompositorKeptCfg;
 
+// The falloff curve of a strength (compositor_curve.c), over 2^31. A share is (1 + m) 2^-(k + 1). `mantissa` holds the
+// part of the power for m, at even places from 0 to 1. `octave` holds the part for k, for each k that a float has
+#define COMPOSITOR_CURVE_PLACE_BITS 8u
+#define COMPOSITOR_CURVE_PLACES (1u << COMPOSITOR_CURVE_PLACE_BITS)
+#define COMPOSITOR_CURVE_OCTAVES 128u
+struct CompositorCurve
+{
+    embed_u32 mantissa[COMPOSITOR_CURVE_PLACES + 1u];
+    embed_u32 octave[COMPOSITOR_CURVE_OCTAVES];
+};
+
+// the curves of a lamp: that of its falloff, and that of the edge of its shadows
+#define COMPOSITOR_CURVES 2u
+
+// the curve of the falloff strength `strength`, 0 to 1
+void compositor_curve_make(CompositorCurve *curve, float strength);
+
+// `share` on the curve, 0 for a share of 0 or less, and 1 for a share of 1 or more
+EMBED_INLINE float compositor_curve_read(const CompositorCurve *curve, float share)
+{
+    if (!(share > 0.0f))
+    {
+        return 0.0f;
+    }
+    if (share >= 1.0f)
+    {
+        return 1.0f;
+    }
+    // a float holds its share as 23 bits of m and an exponent, which is 126 - k below 1
+    embed_u32 bits;
+    __builtin_memcpy(&bits, &share, EMBED_SIZEOF(bits));
+    const embed_u32 rest_bits = 23u - COMPOSITOR_CURVE_PLACE_BITS;
+    const embed_u32 place = (bits >> rest_bits) & (COMPOSITOR_CURVE_PLACES - 1u);
+    const embed_u64 rest = bits & ((1u << rest_bits) - 1u);
+    const embed_u64 low = curve->mantissa[place];
+    const embed_u64 way = curve->mantissa[place + 1u] - low;
+    const embed_u64 between = low + (((way * rest) + (1ULL << (rest_bits - 1u))) >> rest_bits);
+    // the product is over 2^62, and the power of two leaves the bits of the float as they are
+    return (float)(between * curve->octave[126u - (bits >> 23u)]) * 0x1p-62f;
+}
+
 // a digest of 64 bits of the bytes given (compositor_kept.c)
 embed_u64 compositor_kept_digest(const CompositorDigestCfg *args);
 // the first place of the lamps of the tile `rect` of `surface`, on the layer `layer`

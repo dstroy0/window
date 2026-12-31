@@ -19,10 +19,10 @@
 // its caller (compositor.c, atlas.c)
 #ifndef COMPOSITOR_H
 #define COMPOSITOR_H
-#include "graphics/raster/raster.h"
 #include "embed_atomic.h"
 #include "embed_dispatch_layout.h"
 #include "embed_types.h"
+#include "graphics/raster/raster.h"
 #include "skyline.h"
 
 typedef struct CompositorLimitsCfg CompositorLimitsCfg;
@@ -56,6 +56,8 @@ typedef struct CompositorTrianglesCfg CompositorTrianglesCfg;
 typedef struct CompositorNormalCfg CompositorNormalCfg;
 typedef struct CompositorCapsuleCfg CompositorCapsuleCfg;
 typedef struct CompositorCapsuleRowCfg CompositorCapsuleRowCfg;
+// the falloff curve of a strength (compositor_internal.h)
+typedef struct CompositorCurve CompositorCurve;
 typedef struct CompositorSpriteCfg CompositorSpriteCfg;
 
 // The layers of a surface, bottom to top: the backdrop, the glass over it, the content, the glyphs, and the effects and
@@ -614,9 +616,10 @@ typedef struct
 // clip ring and how many rectangles that holds, the words of a set of tile bits, and its layers. Then it holds the
 // lights over it, how many, and the color of the light that falls on each pixel from no place.
 //
-// Last it holds its lamps with the box that each reaches, its freeform points and its caster edges, with how many of
-// each. It holds its blend styles, and the bits of the layers that a lamp lights. Then it holds the HDR emulation scale
-// of its light, or 0 where the light is not kept. Last is the render scale of its light, 1 where the light is whole
+// Last it holds its lamps with the box that each reaches, and with the two falloff curves of each. It holds its
+// freeform points and its caster edges, with how many of each. It holds its blend styles, and the bits of the layers
+// that a lamp lights. Then it holds the HDR emulation scale of its light, or 0 where the light is not kept. Last is the
+// render scale of its light, 1 where the light is whole
 typedef struct
 {
     int open;
@@ -636,6 +639,7 @@ typedef struct
     embed_u32 ambient;
     CompositorLamp *lamp;
     CompositorRect *lamp_box;
+    CompositorCurve *lamp_curve;
     embed_u32 lamps;
     CompositorPoint *point;
     embed_u32 points;

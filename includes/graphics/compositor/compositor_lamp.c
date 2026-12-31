@@ -54,7 +54,7 @@
 // intensity and the alpha of the color. Then comes the box that it lights in the tile, both ends in.
 //
 // For a spot, they are the unit of the way that it faces and the inner multiplier of Unity. Then come the outer and the
-// inner angle as shares of a full turn, and 1 where it lights all round. Last come the powers of the falloff and of the
+// inner angle as shares of a full turn, and 1 where it lights all round. Last come the curves of the falloff and of the
 // edge of a shadow. Then come the sine of the half width of that edge, and how many edges reach the tile. `aimed` is
 // 1 where every shadow goes the one way `aim_x`, `aim_y`, a unit.
 //
@@ -91,8 +91,8 @@ typedef struct
     float outer_turn;
     float inner_turn;
     int full;
-    float power;
-    float shadow_power;
+    const CompositorCurve *curve;
+    const CompositorCurve *shadow_curve;
     float soft;
     int aimed;
     float aim_x;
@@ -221,32 +221,27 @@ static LampSpan lamp_span(embed_i32 pixel, float share, embed_u32 texels, embed_
     return (LampSpan){(embed_u32)(kept_low - first), (embed_u32)(kept_high - first), place - below};
 }
 
-// The power of the falloff curve of Unity for `strength`, 0 to 1. The curve is the share to the power ln(1 - b) /
-// ln(b), with b = (127 * strength + 64) / 256. That b is the base of a row of the falloff lookup of Unity
-// (Light2DLookupTexture.cs), whose 128 rows give b from 64 / 256 to 191 / 256
-static float lamp_power(float strength)
-{
-    const float base = ((127.0f * lamp_saturate(strength)) + 64.0f) / 256.0f;
-    return arith_log_f32(1.0f - base) / arith_log_f32(base);
-}
-
-// `share` on the falloff curve of the power `power`
-static float lamp_curve(float share, float power)
-{
-    if (share <= 0.0f)
-    {
-        return 0.0f;
-    }
-    if (share >= 1.0f)
-    {
-        return 1.0f;
-    }
-    return arith_pow_f32(share, power);
-}
-
 float compositor_lamp_falloff(float share, float strength)
 {
-    return lamp_curve(share, lamp_power(strength));
+    CompositorCurve curve;
+    compositor_curve_make(&curve, strength);
+    return compositor_curve_read(&curve, share);
+}
+
+// The two curves of the lamp `lamp`, made into its place `at` of the surface. A curve stays where the lamp before it
+// there, `old`, has the same strength. EMBED_NULL is no lamp before it
+static void lamp_curves_make(CompositorSurface *surface, embed_u32 at, const CompositorLamp *lamp,
+                             const CompositorLamp *old)
+{
+    CompositorCurve *const curve = surface->lamp_curve + ((embed_u64)at * COMPOSITOR_CURVES);
+    if ((old == EMBED_NULL) || (old->falloff_strength != lamp->falloff_strength))
+    {
+        compositor_curve_make(&curve[0], lamp->falloff_strength);
+    }
+    if ((old == EMBED_NULL) || (old->shadow_falloff != lamp->shadow_falloff))
+    {
+        compositor_curve_make(&curve[1], lamp->shadow_falloff);
+    }
 }
 
 void compositor_lamp_styles(CompositorStyle *style, const CompositorStyle *styles)
@@ -538,6 +533,7 @@ int compositor_lamps(const CompositorLampsCfg *args)
             {
                 lamp_damage(compositor, args->surface, surface->lamp_box[at]);
             }
+            lamp_curves_make(surface, at, lamp, old);
             surface->lamp[at] = *lamp;
         }
     }
@@ -963,7 +959,7 @@ static float lamp_shadow(const LampTile *tile, const LampTerms *terms, const Com
 {
     const float *const plane = tile->lane->lamp_planes + ((embed_u64)place * 3u);
     const int stencil = plane[1] > 0.0f;
-    const float curved = lamp_curve(stencil ? reach->cast_other : reach->cast, terms->shadow_power);
+    const float curved = compositor_curve_read(terms->shadow_curve, stencil ? reach->cast_other : reach->cast);
     const float projected = stencil ? (curved * (1.0f - plane[2])) : curved;
     return (plane[0] > projected) ? plane[0] : projected;
 }
@@ -1219,7 +1215,7 @@ static LampLight lamp_light(const LampTile *tile, const LampTerms *terms, float 
             cone = (span > 0.0f) ? lamp_saturate((terms->outer_turn - turn) / span)
                                  : ((turn <= terms->outer_turn) ? 1.0f : 0.0f);
         }
-        light.share = lamp_curve(radial * cone, terms->power);
+        light.share = compositor_curve_read(terms->curve, radial * cone);
     }
     else if (lamp->kind == COMPOSITOR_LAMP_FREEFORM)
     {
@@ -1231,7 +1227,7 @@ static LampLight lamp_light(const LampTile *tile, const LampTerms *terms, float 
         else if (lamp->falloff > 0.0f)
         {
             const float band = 1.0f - (lamp_reach_freeform(point, lamp->point_count, x, y) / lamp->falloff);
-            light.share = lamp_curve(band, terms->power);
+            light.share = compositor_curve_read(terms->curve, band);
         }
     }
     else if (lamp->kind == COMPOSITOR_LAMP_MESH)
@@ -1341,6 +1337,9 @@ static int lamp_terms_make(const LampTile *tile, const CompositorLamp *lamp, con
         return 0;
     }
     const float strength = lamp->intensity * (float)(lamp->color >> 24u) * LAMP_BYTE;
+    // the lamp is one of the surface, and its curves have its place
+    const CompositorCurve *const curve =
+        tile->surface->lamp_curve + ((embed_u64)(lamp - tile->surface->lamp) * COMPOSITOR_CURVES);
     *terms = (LampTerms){.lamp = lamp,
                          .red = (float)((lamp->color >> 16u) & 0xffu) * LAMP_BYTE * strength,
                          .green = (float)((lamp->color >> 8u) & 0xffu) * LAMP_BYTE * strength,
@@ -1349,8 +1348,8 @@ static int lamp_terms_make(const LampTile *tile, const CompositorLamp *lamp, con
                          .top = top,
                          .right = right,
                          .bottom = bottom,
-                         .power = lamp_power(lamp->falloff_strength),
-                         .shadow_power = lamp_power(lamp->shadow_falloff),
+                         .curve = curve,
+                         .shadow_curve = curve + 1u,
                          .soft = arith_sin_f32(lamp_saturate(lamp->shadow_softness) * LAMP_SOFT_ANGLE),
                          .full = 1};
     if (lamp->kind == COMPOSITOR_LAMP_SPOT)
