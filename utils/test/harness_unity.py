@@ -177,10 +177,25 @@ def host_target():
     if sys.platform == "darwin":
         return machine + "-apple-darwin", "", ["-lpthread", "-lm", "-framework", "CoreServices", "-framework", "Security"]
     # a program of Linux is static with no C library, as ui/cli/build.sh links it: linux_runtime.c gives its entry
+    if os.environ.get("ORIOR_SUITES_TARGET"):
+        return os.environ["ORIOR_SUITES_TARGET"], "", ["-nostdlib", "-static"]
     ldd = subprocess.run(["ldd", "--version"], capture_output=True, text=True, check=False)
     if "musl" in (ldd.stdout + ldd.stderr).lower():
         return machine + "-alpine-linux-musl", "", ["-nostdlib", "-static"]
     return machine + "-unknown-linux-gnu", "", ["-nostdlib", "-static"]
+
+
+def target_words():
+    """The words of a suite for another processor, which ORIOR_SUITES_TARGET names (suite_library.sh). The host has none."""
+    target = os.environ.get("ORIOR_SUITES_TARGET", "")
+    headers = os.environ.get("ORIOR_SUITES_HEADERS", "")
+    return (["-mabi=elfv2"] if target.startswith("powerpc64-") else []) + (["-isystem", headers] if target and headers else [])
+
+
+def emulated(program):
+    """The words that run `program`: alone, or under the emulator that ORIOR_SUITES_EMULATOR names for another processor"""
+    emulator = os.environ.get("ORIOR_SUITES_EMULATOR", "") if os.environ.get("ORIOR_SUITES_TARGET") else ""
+    return [emulator, program] if emulator else [program]
 
 
 def window_libraries(target):
@@ -246,7 +261,7 @@ def compile_words(root):
              "-I", os.path.join(root, os.path.dirname(os.path.dirname(os.path.dirname(support_folder(root))))), *program_words(root)]
     # the atomics of AArch64 on Linux inline, as atomic_words_of in ui/cli/build.sh writes them: the outline helpers
     # need the C library
-    if sys.platform.startswith("linux") and os.uname().machine == "aarch64":
+    if sys.platform.startswith("linux") and os.environ.get("ORIOR_SUITES_TARGET", os.uname().machine).startswith("aarch64"):
         words.append("-mno-outline-atomics")
     # No math call sets errno with no C library, as words_of in ui/cli/build.sh says
     if sys.platform.startswith("linux"):
@@ -278,8 +293,11 @@ def suite_dirs(root, names, suites=None, extension=".c"):
 
 
 def plain_words(root):
-    """The compile and link flags of a suite, as the library is bitcode that a suite links through LTO."""
-    return ["-O1", "-g", "-flto=thin", *link_words(root)]
+    """The compile and link flags of a suite, as the library is bitcode that a suite links through LTO. The check of the
+    calls of MMgr is off there, as lto_words.sh has it."""
+    if os.environ.get("ORIOR_SUITES_TARGET"):
+        return ["-O1", "-g", *target_words(), *(word for word in link_words(root) if word.startswith("-fuse-ld="))]
+    return ["-O1", "-g", "-flto=thin", "-DMMGR_CALL_CHECKS=0", *link_words(root)]
 
 
 def sanitize_words(root, sanitize):
@@ -323,6 +341,8 @@ def run_folder(root, build_suffix):
 
 # The folders under the top of the tree whose files a suite's build reads, which git's object ids key
 KEYED_TOPS = ("ui", "includes", "deps", "src", SUITES_FOUND.replace("\\", "/"))
+# the mode that git lists a dep with, as one entry of the index
+GITLINK = "160000 "
 
 
 def file_opens(path):
@@ -335,27 +355,41 @@ def file_opens(path):
         return False
 
 
-def tree_ids(root):
-    """Every file under KEYED_TOPS by its path from the top of the tree, with its git object id. A file that the working
-    tree leaves as the index holds it has the id of the index. A file that the working tree changed, or that git does not
-    track, has the id that git hash-object gives it as it stands. The ids leave out a file that the working tree
-    removed, and a file that does not open."""
+def checkout_ids(top, tops):
+    """Every file of the checkout at `top` under the folders `tops`, or every file where `tops` is empty, by its path from
+    `top`, with its git object id. A file that the working tree leaves as the index holds it has the id of the index. A
+    file that the working tree changed, or that git does not track, has the id that git hash-object gives it as it stands.
+    The ids leave out a file that the working tree removed, and a file that does not open. They leave out each dep of the
+    checkout, which git lists as one entry with no files."""
     def listed(*words):
-        out = subprocess.run(["git", *words, "-z", "--", *KEYED_TOPS], cwd=root, capture_output=True, check=True).stdout
+        out = subprocess.run(["git", *words, "-z", "--", *tops], cwd=top, capture_output=True, check=True).stdout
         return [path for path in out.decode("utf-8", "surrogateescape").split("\0") if path]
 
     ids = {}
     for entry in listed("ls-files", "-s"):
         described, path = entry.split("\t", 1)
-        ids[path] = described.split()[1]
+        if not described.startswith(GITLINK):
+            ids[path] = described.split()[1]
     changed = sorted(set(listed("diff", "--name-only") + listed("ls-files", "--others", "--exclude-standard")))
-    present = [path for path in changed if file_opens(os.path.join(root, path))]
+    present = [path for path in changed if file_opens(os.path.join(top, path))]
     for path in changed:
         ids.pop(path, None)
     if present:
-        hashed = subprocess.run(["git", "hash-object", "--stdin-paths"], cwd=root, input="\n".join(present).encode("utf-8", "surrogateescape"),
+        hashed = subprocess.run(["git", "hash-object", "--stdin-paths"], cwd=top, input="\n".join(present).encode("utf-8", "surrogateescape"),
                                 capture_output=True, check=True).stdout.decode().split()
         ids.update(zip(present, hashed))
+    return ids
+
+
+def tree_ids(root):
+    """The ids of checkout_ids for `root` under KEYED_TOPS, and for each dep that has a checkout, by the path of each file
+    from `root`. A suite of a dep and a header of a dep then change the key as those of `root` do."""
+    ids = checkout_ids(root, KEYED_TOPS)
+    deps = os.path.join(root, "deps")
+    for dep in sorted(os.listdir(deps)) if os.path.isdir(deps) else []:
+        # a dep with no checkout has no .git, and git in its folder gives the files of `root`
+        if os.path.exists(os.path.join(deps, dep, ".git")):
+            ids.update(("deps/%s/%s" % (dep, path), id_) for path, id_ in checkout_ids(os.path.join(deps, dep), ()).items())
     return ids
 
 
@@ -379,7 +413,7 @@ def suite_keys(root, library):
         shared.update(("%s %s\n" % (path, ids[path])).encode("utf-8", "surrogateescape"))
     shared.update(UNITY_TAG.encode())
     shared.update(archive_digest(library).encode())
-    window = archive_digest(window_archive(root, library)) if os.path.isdir(os.path.join(root, "ui")) else ""
+    window = archive_digest(window_archive(root, library)) if os.path.isdir(os.path.join(root, "ui", "gui")) else ""
     return ids, shared.hexdigest(), window
 
 
@@ -400,12 +434,13 @@ def suite_key(root, suite_dir, keys, command):
     return key.hexdigest()[:16]
 
 
-def suite_built(root, suite_dir, unity, library, target, suffix, libraries, run, flags, keys=None):
+def suite_built(root, suite_dir, unity, library, target, suffix, libraries, run, flags, keys=None, source=None):
     """The suite's program built in `run` with `flags`: its path and None, or None and the report of why it did not build.
     Where `keys` come from suite_keys, the program's name carries the key of its build. A program of the same key stays,
-    and the programs of the suite's other keys go."""
+    and the programs of the suite's other keys go. A caller that wrote the runner already gives the `source` that
+    generate_runner answered."""
     name = os.path.basename(suite_dir)
-    source = generate_runner(root, suite_dir, unity)
+    source = source or generate_runner(root, suite_dir, unity)
     _, missed = runner_cases(source)
     if missed:
         return None, "  %s: the generator skips %s; rename each to test_<name>" % (name, ", ".join(missed))
@@ -495,7 +530,7 @@ def program_ran(name, program, run, env, limit=SUITE_LIMIT_S):
     began = time.monotonic()
     with open(out_path, "w", encoding="utf-8") as out, open(err_path, "w", encoding="utf-8") as err:
         try:
-            ran = subprocess.run([program], cwd=run, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err, timeout=limit, check=False)
+            ran = subprocess.run(emulated(program), cwd=run, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err, timeout=limit, check=False)
         except subprocess.TimeoutExpired:
             print("  %s: stopped after %d s" % (name, limit), flush=True)
             return 0, 0, True

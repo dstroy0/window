@@ -42,7 +42,9 @@ OUT="$TOP/build/suites/$HOST$BUILD_SUFFIX"
 ENTRY="$TOP/build/cli/$HOST$BUILD_SUFFIX/sanitize_main.o"
 mkdir -p "$OUT" "$(dirname "$ENTRY")"
 "${WORDS[@]}" -o "$ENTRY" "$HERE/sanitize_main.c" || { echo "  build failed: the sanitized entry did not compile"; exit 1; }
+# Unity's output and its jump are in the library, as suite_library.sh has them
 compile_objects "$OUT/objects" "${SOURCES[@]}" "$EXPORT_TOP/includes/platform/platform_carcer.c" \
+    "$EXPORT_SUPPORT/suite_jump.c" \
     "$TOP/build/suites/$HOST/library_bundled.c" || exit 1
 mmgr_built "$HOST"
 archived "$OUT/libsuites.a" "${OBJECTS[@]}" "${MMGR_OBJECTS[@]}" ||
