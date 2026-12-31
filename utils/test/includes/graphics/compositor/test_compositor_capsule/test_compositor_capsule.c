@@ -191,6 +191,58 @@ static void shares_checked(void)
               "each share of a row is the greatest whose threshold holds its distance");
 }
 
+// The same for capsules of thousands of pixels, with a radius of up to 512. Each row starts beside a side or an end of
+// its capsule, where the shares go from 0 to 256
+static void long_shares_checked(void)
+{
+    unsigned int state = 77u;
+    unsigned int wrong = 0u;
+    unsigned int between = 0u;
+    for (unsigned int at = 0u; at < 6000u; at += 1u)
+    {
+        // Each place is a multiple of 1/256 of a pixel below 8192, which a float holds. A pixel has 65536 units
+        const int from_x = drawn(&state, 8192u * 256u);
+        const int from_y = drawn(&state, 8192u * 256u);
+        const int to_x = ((at % 5u) == 0u) ? from_x : drawn(&state, 8192u * 256u);
+        const int to_y = ((at % 7u) == 0u) ? from_y : drawn(&state, 8192u * 256u);
+        const int radius = drawn(&state, 1u << (5u + (at % 13u)));
+        // a place of the line, and a place at the radius from it by one of eight ways
+        static const int s_ways[8][2] = {{128, 0}, {-128, 0}, {0, 128},  {0, -128},
+                                         {90, 90}, {-90, 90}, {90, -90}, {-90, -90}};
+        const int part = drawn(&state, 257u);
+        const int *const way = s_ways[at % 8u];
+        const int near_x = from_x + (int)((((long long)to_x - from_x) * part) / 256LL) + ((radius / 128) * way[0]);
+        const int near_y = from_y + (int)((((long long)to_y - from_y) * part) / 256LL) + ((radius / 128) * way[1]);
+        const int first = (near_x / 256) - ((int)TEST_ROW / 2);
+        const int row = near_y / 256;
+        EMBED_CALL(compositor_capsule_table.row, CompositorCapsuleRowCfg, .pixels = s_row, .count = TEST_ROW,
+                   .x = (float)first + 0.5f, .y = (float)row + 0.5f, .from_x = (float)from_x / 256.0f,
+                   .from_y = (float)from_y / 256.0f, .to_x = (float)to_x / 256.0f, .to_y = (float)to_y / 256.0f,
+                   .radius = (float)radius / 256.0f, .color = TEST_RED);
+        for (unsigned int column = 0u; column < TEST_ROW; column += 1u)
+        {
+            const long long x = ((((long long)first + column) * 256LL) + 128LL - from_x) * 256LL;
+            const long long y = (((long long)row * 256LL) + 128LL - from_y) * 256LL;
+            const long long way_x = ((long long)to_x - from_x) * 256LL;
+            const long long way_y = ((long long)to_y - from_y) * 256LL;
+            const long long reach = ((long long)radius * 256LL) + 32768LL;
+            // the red gives the share: it is a byte of 255 times the share over 256
+            const unsigned int red = red_of(s_row[column]);
+            unsigned int share = (red == 255u) ? 256u : (((red * 256u) + 254u) / 255u);
+            const int holds = (share == 0u) || lies_within(x, y, way_x, way_y, reach - (((2LL * share) - 1LL) * 128LL));
+            // two shares can give one red, and the greater of them holds where the red is right
+            while ((share < 256u) && (((255u * (share + 1u)) >> 8u) == red))
+            {
+                share += 1u;
+            }
+            const int past = (share < 256u) && lies_within(x, y, way_x, way_y, reach - (((2LL * share) + 1LL) * 128LL));
+            wrong += (!holds || past) ? 1u : 0u;
+            between += ((red > 0u) && (red < 255u)) ? 1u : 0u;
+        }
+    }
+    cli_check((wrong == 0u) && (between > 10000u), "each share of a long capsule is right at its sides and its ends");
+}
+
 static void refusals_checked(void)
 {
     embed_u32 marked = 0u;
@@ -223,6 +275,7 @@ void test_compositor_capsule_checks(void)
     slant_checked();
     rows_checked();
     shares_checked();
+    long_shares_checked();
     refusals_checked();
     window_checks_ended();
 }
