@@ -81,6 +81,8 @@ struct X11System
     // whether the window reads the raw input of the mouse, and the opcode of the X input extension for its events.
     // Also whether the window has the focus, and whether the window locks the pointer in its middle
     int raw;
+    // the part of a count that the last raw motion left on each axis, in 32.32
+    embed_i64 raw_rest[2];
     unsigned int input_opcode;
     int focused;
     int locked;
@@ -134,12 +136,12 @@ typedef struct
     // The motion of the mouse, which XWayland gives on a device of its own. XWayland makes the place of the pointer
     // from the place of the window and the place of the pointer on it. In a drag the two change at different times, and
     // the sum is wrong until the next motion. `mouse` is the id of the device, 0 for none, and `place` is the pointer
-    // on the root by the motions, inside `sides`. `measured` is 1 from the first motion, and `moved` is 1 where the
-    // window did not follow the last one yet. `sequence` is that of the request that read the first place
+    // on the root by the motions in 32.32, inside `sides`. `measured` is 1 from the first motion, and `moved` is 1
+    // where the window did not follow the last one yet. `sequence` is that of the request that read the first place
     unsigned int mouse;
     unsigned int input_opcode;
     unsigned int sequence;
-    double place[2];
+    embed_i64 place[2];
     unsigned int sides[2];
     int measured;
     int moved;
@@ -1024,7 +1026,7 @@ EMBED_INLINE void system_root_read(const SystemX11Ctx *args)
 
 // One raw motion of the mouse, read from the X input extension while the window reads raw input and has the focus.
 // The call gives its motion on as a relative input in the counts of the mouse. The first two axes of the event are
-// the motion across and down, each where the mask of the event sets its bit
+// the motion across and down, each where the mask of the event sets its bit. A part of a count stays for the next one
 EMBED_INLINE void system_raw_read(const SystemX11Ctx *args)
 {
     if (!args->system->raw || (args->event->extension != args->system->input_opcode) ||
@@ -1032,17 +1034,17 @@ EMBED_INLINE void system_raw_read(const SystemX11Ctx *args)
     {
         return;
     }
-    double moved[2] = {0.0, 0.0};
+    int moved[2] = {0, 0};
     for (unsigned int at = 0u; at < 2u; at += 1u)
     {
-        double value = 0.0;
-        moved[at] = x11_xi_raw_axis(args->event, at, 0, &value) ? value : 0.0;
+        embed_i64 value = 0;
+        moved[at] =
+            x11_xi_raw_axis(args->event, at, 0, &value) ? x11_fp3232_whole(&args->system->raw_rest[at], value) : 0;
     }
-    // a report's counts are a few hundred at most, far inside an int
-    if ((moved[0] != 0.0) || (moved[1] != 0.0))
+    if ((moved[0] != 0) || (moved[1] != 0))
     {
         EMBED_CALL(args->system->events->input, EachInputCfg, .context = args->system->context,
-                   .input = &(Input){.type = INPUT_RELATIVE, .x = (int)moved[0], .y = (int)moved[1]});
+                   .input = &(Input){.type = INPUT_RELATIVE, .x = moved[0], .y = moved[1]});
     }
 }
 
@@ -1078,8 +1080,8 @@ EMBED_INLINE void system_drag_mouse(const SystemX11Ctx *args)
     int y = 0;
     if (x11_query_pointer(display, root, &x, &y, &s_drag.sequence))
     {
-        s_drag.place[0] = (double)x;
-        s_drag.place[1] = (double)y;
+        s_drag.place[0] = (embed_i64)x * X11_FP3232_ONE;
+        s_drag.place[1] = (embed_i64)y * X11_FP3232_ONE;
     }
 }
 
@@ -1107,10 +1109,12 @@ EMBED_INLINE void system_drag_moved(const SystemX11Ctx *args)
     }
     for (unsigned int at = 0u; at < 2u; at += 1u)
     {
-        double value = 0.0;
-        const double side = (double)s_drag.sides[at] - 1.0;
-        const double place = s_drag.place[at] + (x11_xi_raw_axis(args->event, at, 1, &value) ? value : 0.0);
-        s_drag.place[at] = (place < 0.0) ? 0.0 : ((place > side) ? side : place);
+        embed_i64 value = 0;
+        (void)x11_xi_raw_axis(args->event, at, 1, &value);
+        // the sides of a root are 16 bits. A motion past a side stops there before the sum, and thus the sum fits
+        const embed_i64 side = ((embed_i64)s_drag.sides[at] - 1) * X11_FP3232_ONE;
+        const embed_i64 place = s_drag.place[at];
+        s_drag.place[at] = (value < -place) ? 0 : ((value > (side - place)) ? side : (place + value));
     }
     s_drag.measured = 1;
     s_drag.moved = 1;
@@ -1152,8 +1156,8 @@ EMBED_INLINE void system_dragged(const SystemX11Ctx *args)
         return;
     }
     // Explicit cast takes the whole pixel of a place inside the root
-    s_drag.across = (measured ? (int)s_drag.place[0] : args->event->root_x) - s_drag.from_x;
-    s_drag.down = (measured ? (int)s_drag.place[1] : args->event->root_y) - s_drag.from_y;
+    s_drag.across = (measured ? (int)(s_drag.place[0] / X11_FP3232_ONE) : args->event->root_x) - s_drag.from_x;
+    s_drag.down = (measured ? (int)(s_drag.place[1] / X11_FP3232_ONE) : args->event->root_y) - s_drag.from_y;
     s_drag.moved = 0;
     const int gone = (s_drag.across > SYSTEM_DRAG_SLACK) || (s_drag.across < -SYSTEM_DRAG_SLACK) ||
                      (s_drag.down > SYSTEM_DRAG_SLACK) || (s_drag.down < -SYSTEM_DRAG_SLACK);
@@ -2132,6 +2136,8 @@ void x11_system_act(X11System *system, unsigned int act)
                                  on ? (1u << X11_XI_RAW_MOTION) : 0u);
         }
         system->raw = on && ready;
+        system->raw_rest[0] = 0;
+        system->raw_rest[1] = 0;
     }
     else if (act == ACT_LOCK_ON)
     {

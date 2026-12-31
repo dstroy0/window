@@ -728,12 +728,32 @@ void test_x11_wire_raw_motion(void)
     put32_at(record + 52, 3u);
     put32_at(record + 60, 0xfffffffcu);
     X11Event event = {.code = X11_GENERIC_EVENT, .record = record, .record_length = 68u};
-    double value = 0.0;
+    embed_i64 value = 0;
     cli_check(x11_xi_raw_device(&event) == 11u, "the device of the motion");
-    cli_check(x11_xi_raw_axis(&event, 0u, 0, &value) && (value == 3.0), "the raw value of the first axis");
-    cli_check(x11_xi_raw_axis(&event, 2u, 0, &value) && (value == -4.0), "the raw value of the last axis");
-    cli_check(x11_xi_raw_axis(&event, 2u, 1, &value) && (value == 2.5), "the value with the acceleration");
+    cli_check(x11_xi_raw_axis(&event, 0u, 0, &value) && (value == (3 * X11_FP3232_ONE)),
+              "the raw value of the first axis");
+    cli_check(x11_xi_raw_axis(&event, 2u, 0, &value) && (value == (-4 * X11_FP3232_ONE)),
+              "the raw value of the last axis");
+    cli_check(x11_xi_raw_axis(&event, 2u, 1, &value) && (value == ((5 * X11_FP3232_ONE) / 2)),
+              "the value with the acceleration");
     cli_check(!x11_xi_raw_axis(&event, 1u, 0, &value), "an axis that did not move");
+    // a value of 62 bits, which a double of 53 bits rounds
+    put32_at(record + 52, 0x3fffffffu);
+    put32_at(record + 56, 0xffffffffu);
+    cli_check(x11_xi_raw_axis(&event, 0u, 0, &value) && (value == 0x3fffffffffffffffLL), "each bit of a raw value");
+    embed_i64 rest = 0;
+    int whole = x11_fp3232_whole(&rest, X11_FP3232_ONE / 2);
+    cli_check((whole == 0) && (rest == (X11_FP3232_ONE / 2)), "a report of half a count waits for the next one");
+    whole += x11_fp3232_whole(&rest, X11_FP3232_ONE / 2);
+    cli_check((whole == 1) && (rest == 0), "two reports of half a count are one count");
+    whole = 0;
+    for (unsigned int report = 0u; report < 8u; report += 1u)
+    {
+        whole += x11_fp3232_whole(&rest, X11_FP3232_ONE / 4);
+    }
+    cli_check((whole == 2) && (rest == 0), "eight reports of a quarter of a count are two counts");
+    whole = x11_fp3232_whole(&rest, (-3 * X11_FP3232_ONE) / 2) + x11_fp3232_whole(&rest, -X11_FP3232_ONE / 2);
+    cli_check((whole == -2) && (rest == 0), "the parts of a motion back add up too");
     cli_check(!x11_xi_raw_axis(&event, 40u, 0, &value), "an axis past the mask");
     event.record_length = 60u;
     cli_check(!x11_xi_raw_axis(&event, 2u, 0, &value), "a record that ends before the value");

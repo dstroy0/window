@@ -393,8 +393,14 @@ unsigned int x11_randr_monitors(X11Wire *wire, unsigned int opcode, X11Id root, 
 void x11_xi_select_events(X11Wire *wire, unsigned int opcode, X11Id window, unsigned int device, embed_u32 event_mask);
 // The value of the axis `axis` of a RawEvent of XI 2. The call reads it from the event's valuator mask and its lists of
 // values, as wireToRawEvent of libXi reads them. It is the raw value, or the one with the acceleration of the pointer
-// where `accelerated` is 1. Returns 1 with the value in `value`, or 0 where the event has no such axis
-int x11_xi_raw_axis(const X11Event *event, unsigned int axis, int accelerated, double *value);
+// where `accelerated` is 1. Returns 1 with the value in `value`, or 0 where the event has no such axis. The value is
+// the FP3232 of the event, a fixed number of 32.32, and thus no bit of it rounds
+int x11_xi_raw_axis(const X11Event *event, unsigned int axis, int accelerated, embed_i64 *value);
+// one as a fixed number of 32.32
+#define X11_FP3232_ONE (1LL << 32)
+// The whole counts of the motion `moved` of 32.32 with the part of a count in `rest`. The part that makes no whole
+// count goes back into `rest`. Thus a mouse that reports parts of a count loses none of its motion
+int x11_fp3232_whole(embed_i64 *rest, embed_i64 moved);
 // the device that a RawEvent of XI 2 is for
 unsigned int x11_xi_raw_device(const X11Event *event);
 // XIQueryDevice of every device: the id of the first one with a name that starts with `name`, or 0 for none

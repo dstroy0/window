@@ -985,7 +985,7 @@ unsigned int x11_xi_raw_device(const X11Event *event)
     return (unsigned int)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = event->record + 10, .width = MMGR_ENDIAN_16);
 }
 
-int x11_xi_raw_axis(const X11Event *event, unsigned int axis, int accelerated, double *value)
+int x11_xi_raw_axis(const X11Event *event, unsigned int axis, int accelerated, embed_i64 *value)
 {
     // xXIRawEvent of XI2proto.h: 32 bytes, its valuators_len at 22, then the mask, the values and the raw values
     if ((event->code != X11_GENERIC_EVENT) || (event->record_length < 32u))
@@ -1021,8 +1021,18 @@ int x11_xi_raw_axis(const X11Event *event, unsigned int axis, int accelerated, d
         (embed_i32)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = event->record + at, .width = MMGR_ENDIAN_32);
     const embed_u32 fraction =
         (embed_u32)EMBED_CALL(parva_extremitas.rd, EndianCfg, .src = event->record + at + 4u, .width = MMGR_ENDIAN_32);
-    *value = (double)integral + ((double)fraction / (1 << 16) / (1 << 16));
+    // an INT32 times 2 to the power 32 and a CARD32 fit 64 bits
+    *value = ((embed_i64)integral * X11_FP3232_ONE) + (embed_i64)fraction;
     return 1;
+}
+
+int x11_fp3232_whole(embed_i64 *rest, embed_i64 moved)
+{
+    // the two parts are below one each, and thus their sum is below two
+    const embed_i64 part = *rest + (moved % X11_FP3232_ONE);
+    *rest = part % X11_FP3232_ONE;
+    // a report has a few hundred counts at most, far inside an int
+    return (int)((moved / X11_FP3232_ONE) + (part / X11_FP3232_ONE));
 }
 
 void x11_shape_cleared(X11Wire *wire, unsigned int opcode, X11Id window, unsigned int kind)
