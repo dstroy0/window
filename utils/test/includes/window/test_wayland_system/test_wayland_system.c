@@ -564,6 +564,54 @@ static void paste_run(void *context)
     __atomic_store_n(&paste->done, 1, __ATOMIC_RELEASE);
 }
 
+// Pastes on threads of their own while the clipboard changes. Each copy has one letter alone, and the letter gives its
+// length. Thus a paste of two copies at once, or of pages that went, shows
+#define SHARERS 3u
+#define SHARED_CHANGES 6000u
+#define SHARED_ROOM 4096u
+typedef struct
+{
+    char text[SHARED_ROOM];
+    unsigned int whole;
+    unsigned int torn;
+    int done;
+} Sharer;
+static Sharer s_sharers[SHARERS];
+static Thread s_sharer_threads[SHARERS];
+static int s_sharing;
+
+static unsigned int shared_bytes(unsigned int letter)
+{
+    return 64u + (letter * 100u);
+}
+
+static void sharer_run(void *context)
+{
+    Sharer *const sharer = (Sharer *)context;
+    while (__atomic_load_n(&s_sharing, __ATOMIC_ACQUIRE) != 0)
+    {
+        sharer->text[0] = 0;
+        VerbaLinea line = mmgr_line_over(sharer->text, SHARED_ROOM);
+        const int answer = clipboard_window()->read(&(ClipboardWindowCtx){.form = CLIPBOARD_FORM_TEXT, .out = &line});
+        (void)mmgr_line_finish(&line);
+        if (answer != 1)
+        {
+            // the clipboard is clear
+            continue;
+        }
+        const unsigned int bytes = shared_bytes((unsigned int)(unsigned char)sharer->text[0] - 97u);
+        unsigned int same = 0u;
+        while ((same < (SHARED_ROOM - 1u)) && (sharer->text[same] == sharer->text[0]))
+        {
+            same += 1u;
+        }
+        const int is_whole = (same == bytes) && (sharer->text[same] == 0);
+        __atomic_fetch_add(&sharer->whole, is_whole ? 1u : 0u, __ATOMIC_RELAXED);
+        sharer->torn += is_whole ? 0u : 1u;
+    }
+    __atomic_store_n(&sharer->done, 1, __ATOMIC_RELEASE);
+}
+
 static int copied(const char *text, unsigned int bytes)
 {
     return clipboard_window()->put(
@@ -1313,6 +1361,65 @@ void test_wayland_system_paste(void)
     looked();
     cli_check(requested(LAST_OFFER, 2u) && requested(OFFER, 2u), "each offer that ends is given back");
     cli_check(pasted(CLIPBOARD_FORM_TEXT) == 0, "no selection gives no paste");
+    closed(system);
+#else
+    cli_check(1, "the window is a part of Linux");
+#endif
+    window_checks_ended();
+}
+
+// pastes on three threads while the window copies and clears, many times over
+void test_wayland_system_shared(void)
+{
+#if defined(__linux__)
+    WaylandSystem *const system = opened(1);
+    system->display->input_serial = 1u;
+    s_sharing = 1;
+    for (unsigned int at = 0u; at < SHARERS; at += 1u)
+    {
+        s_sharer_threads[at] = (Thread){.run = sharer_run, .context = &s_sharers[at]};
+        cli_check(EMBED_CALL(thread_internal.thread_start, ThreadCtx, .thread = &s_sharer_threads[at]),
+                  "a thread that pastes starts");
+    }
+    static char text[SHARED_ROOM];
+    unsigned int refused = 0u;
+    for (unsigned int change = 0u; change < SHARED_CHANGES; change += 1u)
+    {
+        const unsigned int letter = change % 26u;
+        memor.set(&(MemoriaCfg){.dst = text, .val = (int)(97u + letter), .bytes = shared_bytes(letter)});
+        refused += (copied(text, shared_bytes(letter)) == 1) ? 0u : 1u;
+        if ((change % 7u) == 6u)
+        {
+            clipboard_window()->clear();
+        }
+        if ((change % 200u) == 199u)
+        {
+            // the compositor hears of the copy, and its source holds it too
+            wayland_system_pumped(system);
+            looked();
+        }
+    }
+    cli_check(refused == 0u, "each copy goes in");
+    // the last copy stays until each thread pasted it
+    for (unsigned int at = 0u; at < SHARERS; at += 1u)
+    {
+        const unsigned int before = __atomic_load_n(&s_sharers[at].whole, __ATOMIC_RELAXED);
+        for (unsigned int wait = 0u;
+             (wait < 5000u) && (__atomic_load_n(&s_sharers[at].whole, __ATOMIC_RELAXED) == before); wait += 1u)
+        {
+            (void)kernel_poll(EMBED_NULL, 0u, 1);
+        }
+        cli_check(__atomic_load_n(&s_sharers[at].whole, __ATOMIC_RELAXED) > before, "each thread pastes to the end");
+    }
+    __atomic_store_n(&s_sharing, 0, __ATOMIC_RELEASE);
+    for (unsigned int at = 0u; at < SHARERS; at += 1u)
+    {
+        while (__atomic_load_n(&s_sharers[at].done, __ATOMIC_ACQUIRE) == 0)
+        {
+            (void)kernel_poll(EMBED_NULL, 0u, 1);
+        }
+        cli_check(s_sharers[at].torn == 0u, "each paste is one copy, whole");
+    }
     closed(system);
 #else
     cli_check(1, "the window is a part of Linux");

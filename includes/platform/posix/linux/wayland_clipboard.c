@@ -9,6 +9,7 @@
 // slow program does not stop the window. A paste from another program asks the window's thread for the content, and
 // reads it from a pipe on the thread that pastes
 #if defined(__linux__)
+#include "base/job_ring/job_ring.h"
 #include "platform/platform_internal.h"
 #include "platform/posix/posix_systems.h"
 #include "wayland_window_internal.h"
@@ -66,7 +67,8 @@ static const WaylandType s_types[WAYLAND_TYPES] = {
 #define WAYLAND_OWN_BYTES 48u
 
 // One copy. It has the bytes of its pages, the count of its holders, and the place and size of each form in
-// `content`. The content fills the rest of the pages. `held` changes under the lock alone, and the rest never changes
+// `content`. The content fills the rest of the pages. `held` changes in a job of the ring alone, and the rest never
+// changes
 typedef struct
 {
     unsigned long long pages;
@@ -106,16 +108,16 @@ typedef struct
     int descriptor;
 } WaylandAsk;
 
-// The first part goes between the threads, under `lock`. It holds the window's thread and the copy that a paste of
-// this program reads. `changed` is 1 while the compositor waits to hear of a change of it. Then come the types of the
-// other program's selection, a bit for each, the pastes that wait, and the count of all of them.
+// The first part goes between the threads, and a job of the ring alone reads and writes it. It holds the window's
+// thread and the copy that a paste of this program reads. `changed` is 1 while the compositor waits to hear of a change
+// of it. Then come the types of the other program's selection, a bit for each, the pastes that wait, and the count of
+// all of them.
 //
 // The rest is the window thread's own. It holds the copies offered, the last one with its serial, and the programs that
 // paste. Then comes the offer that arrives, with its types and its mark. Last are the offer of the selection and the
 // offer of a drag, which the window does not take
 typedef struct
 {
-    embed_atomic_u32 lock;
     embed_word thread;
     WaylandCopied *own;
     int changed;
@@ -135,35 +137,54 @@ typedef struct
 } WaylandClipboardCtx;
 static WaylandClipboardCtx s_clipboard;
 
-// The lock covers a few words, never a call of the system but the yield. Thus a wait for it is short
-static void wayland_clipboard_locked(void)
-{
-    while (EMBED_CALL(embed_atomic_u32_table.exchange, EmbedAtomicU32ExchangeCfg, .word = &s_clipboard.lock,
-                      .value = 1u) != 0u)
-    {
-        platform_thread_yield();
-    }
-}
+// The ring of the jobs that read and write the part between the threads. A job covers a few words, and it never calls
+// the system or waits for the compositor or a thread. The ring is outside the context, which a window that opens clears
+static JobRing s_clipboard_jobs = JOB_RING_INIT(s_clipboard_jobs);
 
-static void wayland_clipboard_unlocked(void)
+// One job: the copy that goes in and the one that comes out, with the types of the other program. `thread` is the
+// caller, as the ring can run a job on another thread. `result` is the answer of the job. Then come the ask of one
+// paste, its place and its number, and the asks that the window takes
+typedef struct
 {
-    EMBED_CALL(embed_atomic_u32_table.store, EmbedAtomicU32StoreCfg, .word = &s_clipboard.lock, .value = 0u);
-}
+    WaylandCopied *copied;
+    WaylandCopied *before;
+    embed_word thread;
+    embed_u32 types;
+    int is_own;
+    int result;
+    WaylandAsk asked;
+    WaylandAsk *ask;
+    unsigned int number;
+    WaylandAsk asks[WAYLAND_ASKS];
+} WaylandClipboardJob;
 
 // ---- the copies ----
 
-// a record that one holder less keeps, its pages given back where it has no other. The caller does not have the lock
+// the job of a holder that goes. The result is 1 where it was the last one
+static void wayland_copied_let_go_job(void *context)
+{
+    WaylandClipboardJob *const job = context;
+    job->copied->held -= 1u;
+    job->result = job->copied->held == 0u;
+}
+
+// the job of a holder more
+static void wayland_copied_kept_job(void *context)
+{
+    WaylandClipboardJob *const job = context;
+    job->copied->held += 1u;
+}
+
+// a record that one holder less keeps, its pages given back where it has no other.
 static void wayland_copied_let_go(WaylandCopied *copied)
 {
     if (copied == EMBED_NULL)
     {
         return;
     }
-    wayland_clipboard_locked();
-    copied->held -= 1u;
-    const int last = copied->held == 0u;
-    wayland_clipboard_unlocked();
-    if (last)
+    WaylandClipboardJob job = {.copied = copied};
+    job_ring_run(&s_clipboard_jobs, wayland_copied_let_go_job, &job);
+    if (job.result)
     {
         platform_pages_released(copied, copied->pages);
     }
@@ -226,18 +247,24 @@ static void wayland_clipboard_woken(void)
     }
 }
 
+// the job of a change of the copy
+static void wayland_own_changed_job(void *context)
+{
+    WaylandClipboardJob *const job = context;
+    job->before = s_clipboard.own;
+    s_clipboard.own = job->copied;
+    s_clipboard.changed = 1;
+    // the selection of the other program ends with this one
+    s_clipboard.types = 0u;
+}
+
 // `copied` in the place of the copy that a paste reads, or none for a clear. The compositor hears of it from the
 // window's thread
 static void wayland_own_changed(WaylandCopied *copied)
 {
-    wayland_clipboard_locked();
-    WaylandCopied *const before = s_clipboard.own;
-    s_clipboard.own = copied;
-    s_clipboard.changed = 1;
-    // the selection of the other program ends with this one
-    s_clipboard.types = 0u;
-    wayland_clipboard_unlocked();
-    wayland_copied_let_go(before);
+    WaylandClipboardJob job = {.copied = copied};
+    job_ring_run(&s_clipboard_jobs, wayland_own_changed_job, &job);
+    wayland_copied_let_go(job.before);
     wayland_clipboard_woken();
 }
 
@@ -296,6 +323,33 @@ static int wayland_paste_read(int descriptor, const ClipboardWindowCtx *to)
     return 1;
 }
 
+// The job of an ask: the ask put in a free place, with its number. The place is EMBED_NULL where none is free. The
+// result is 1 where the window's own thread asks
+static void wayland_paste_asked_job(void *context)
+{
+    WaylandClipboardJob *const job = context;
+    for (unsigned int at = 0u; (job->ask == EMBED_NULL) && (at < WAYLAND_ASKS); at += 1u)
+    {
+        job->ask = s_clipboard.asks[at].waits ? EMBED_NULL : &s_clipboard.asks[at];
+    }
+    if (job->ask != EMBED_NULL)
+    {
+        s_clipboard.asked += 1u;
+        *job->ask = job->asked;
+        job->ask->number = s_clipboard.asked;
+    }
+    job->number = s_clipboard.asked;
+    job->result = s_clipboard.thread == job->thread;
+}
+
+// the job of an ask that ends. The result is 1 where the window's thread did not take it, and its place is then free
+static void wayland_paste_ended_job(void *context)
+{
+    WaylandClipboardJob *const job = context;
+    job->result = job->ask->waits && (job->ask->number == job->number);
+    job->ask->waits = job->result ? 0 : job->ask->waits;
+}
+
 // the content of the other program's selection as `type`, asked of the window's thread and given to the read `to`
 static int wayland_paste_asked(unsigned int type, const ClipboardWindowCtx *to)
 {
@@ -304,21 +358,10 @@ static int wayland_paste_asked(unsigned int type, const ClipboardWindowCtx *to)
     {
         return 0;
     }
-    WaylandAsk *ask = EMBED_NULL;
-    wayland_clipboard_locked();
-    for (unsigned int at = 0u; (ask == EMBED_NULL) && (at < WAYLAND_ASKS); at += 1u)
-    {
-        ask = s_clipboard.asks[at].waits ? EMBED_NULL : &s_clipboard.asks[at];
-    }
-    if (ask != EMBED_NULL)
-    {
-        s_clipboard.asked += 1u;
-        *ask = (WaylandAsk){1, s_clipboard.asked, type, ends[1]};
-    }
-    const unsigned int number = s_clipboard.asked;
-    const int on_window = s_clipboard.thread == platform_thread_id();
-    wayland_clipboard_unlocked();
-    if (ask == EMBED_NULL)
+    WaylandClipboardJob job = {.thread = platform_thread_id(), .asked = {1, 0u, type, ends[1]}};
+    job_ring_run(&s_clipboard_jobs, wayland_paste_asked_job, &job);
+    const int on_window = job.result;
+    if (job.ask == EMBED_NULL)
     {
         (void)kernel_close(ends[0]);
         (void)kernel_close(ends[1]);
@@ -336,11 +379,8 @@ static int wayland_paste_asked(unsigned int type, const ClipboardWindowCtx *to)
     }
     const int read = wayland_paste_read(ends[0], to);
     // an ask that the window's thread did not take in the time goes back, with its end of the pipe
-    wayland_clipboard_locked();
-    const int untaken = ask->waits && (ask->number == number);
-    ask->waits = untaken ? 0 : ask->waits;
-    wayland_clipboard_unlocked();
-    if (untaken)
+    job_ring_run(&s_clipboard_jobs, wayland_paste_ended_job, &job);
+    if (job.result)
     {
         (void)kernel_close(ends[1]);
     }
@@ -348,16 +388,24 @@ static int wayland_paste_asked(unsigned int type, const ClipboardWindowCtx *to)
     return read;
 }
 
+// the job of a paste: the copy, which the paste then holds, and the types of the other program
+static void wayland_clipboard_read_job(void *context)
+{
+    WaylandClipboardJob *const job = context;
+    job->copied = s_clipboard.own;
+    if (job->copied != EMBED_NULL)
+    {
+        job->copied->held += 1u;
+    }
+    job->types = s_clipboard.types;
+}
+
 static int wayland_clipboard_read(const ClipboardWindowCtx *args)
 {
-    wayland_clipboard_locked();
-    WaylandCopied *const own = s_clipboard.own;
-    if (own != EMBED_NULL)
-    {
-        own->held += 1u;
-    }
-    const embed_u32 types = s_clipboard.types;
-    wayland_clipboard_unlocked();
+    WaylandClipboardJob job = {0};
+    job_ring_run(&s_clipboard_jobs, wayland_clipboard_read_job, &job);
+    WaylandCopied *const own = job.copied;
+    const embed_u32 types = job.types;
     if (own != EMBED_NULL)
     {
         // the program's own copy needs no round trip
@@ -473,32 +521,39 @@ static void wayland_selection_set(WaylandDisplay *display, WaylandCopied *copied
     (void)wayland_wire_flush(wire);
 }
 
+// The job of a pass of the window: the pastes that wait, taken from their places. The result is 1 where the copy
+// changed, and the copy is then the one that the source holds
+static void wayland_clipboard_turn_job(void *context)
+{
+    WaylandClipboardJob *const job = context;
+    s_clipboard.thread = job->thread;
+    job->result = s_clipboard.changed;
+    s_clipboard.changed = 0;
+    job->copied = s_clipboard.own;
+    if (job->result && (job->copied != EMBED_NULL))
+    {
+        // the source that offers the copy holds it too
+        job->copied->held += 1u;
+    }
+    for (unsigned int at = 0u; at < WAYLAND_ASKS; at += 1u)
+    {
+        job->asks[at] = s_clipboard.asks[at];
+        s_clipboard.asks[at].waits = 0;
+    }
+}
+
 void wayland_clipboard_turn(WaylandDisplay *display)
 {
     if (display->data_device == 0u)
     {
         return;
     }
-    WaylandAsk asks[WAYLAND_ASKS];
-    wayland_clipboard_locked();
-    s_clipboard.thread = platform_thread_id();
-    const int changed = s_clipboard.changed;
-    s_clipboard.changed = 0;
-    WaylandCopied *const own = s_clipboard.own;
-    if (changed && (own != EMBED_NULL))
+    WaylandClipboardJob job = {.thread = platform_thread_id()};
+    job_ring_run(&s_clipboard_jobs, wayland_clipboard_turn_job, &job);
+    const WaylandAsk *const asks = job.asks;
+    if (job.result)
     {
-        // the source that offers the copy holds it too
-        own->held += 1u;
-    }
-    for (unsigned int at = 0u; at < WAYLAND_ASKS; at += 1u)
-    {
-        asks[at] = s_clipboard.asks[at];
-        s_clipboard.asks[at].waits = 0;
-    }
-    wayland_clipboard_unlocked();
-    if (changed)
-    {
-        wayland_selection_set(display, own);
+        wayland_selection_set(display, job.copied);
     }
     for (unsigned int at = 0u; at < WAYLAND_ASKS; at += 1u)
     {
@@ -584,9 +639,8 @@ static void wayland_served_begun(const WaylandSource *source, const char *type, 
     }
     const int flags = kernel_fcntl(descriptor, KERNEL_F_GETFL, 0L);
     (void)kernel_fcntl(descriptor, KERNEL_F_SETFL, (long)(((flags > 0) ? flags : 0) | KERNEL_O_NONBLOCK));
-    wayland_clipboard_locked();
-    source->copied->held += 1u;
-    wayland_clipboard_unlocked();
+    WaylandClipboardJob job = {.copied = source->copied};
+    job_ring_run(&s_clipboard_jobs, wayland_copied_kept_job, &job);
     *served = (WaylandServed){source->copied, descriptor, form, 0ULL};
     wayland_served_written(served);
 }
@@ -623,6 +677,30 @@ void wayland_clipboard_ready(const KernelWait *waits, unsigned int count)
 
 // ---- the events ----
 
+// The job of a selection of the compositor. `copied` is the copy that the last source offers, and `before` is the copy
+// that the selection ends
+static void wayland_selection_job(void *context)
+{
+    WaylandClipboardJob *const job = context;
+    // a copy that the compositor does not know of yet replaces this selection in the next pass
+    if (s_clipboard.changed)
+    {
+        return;
+    }
+    s_clipboard.types = job->types;
+    if (!job->is_own)
+    {
+        job->before = s_clipboard.own;
+        s_clipboard.own = EMBED_NULL;
+    }
+    else if ((s_clipboard.own == EMBED_NULL) && (job->copied != EMBED_NULL))
+    {
+        // the event of an older selection came between the copy and its own offer, and the copy comes back
+        job->copied->held += 1u;
+        s_clipboard.own = job->copied;
+    }
+}
+
 // The selection is now the offer `id`, or none where it is 0. The offer of this program's own copy leaves the copy as
 // it is. Any other ends it, as another program copied
 static void wayland_selection_event(WaylandDisplay *display, WaylandId id)
@@ -639,26 +717,9 @@ static void wayland_selection_event(WaylandDisplay *display, WaylandId id)
         const int last = (s_clipboard.source != 0u) && (s_clipboard.sources[at].id == s_clipboard.source);
         offered = last ? s_clipboard.sources[at].copied : offered;
     }
-    WaylandCopied *before = EMBED_NULL;
-    wayland_clipboard_locked();
-    // a copy that the compositor does not know of yet replaces this selection in the next pass
-    if (!s_clipboard.changed)
-    {
-        s_clipboard.types = types;
-        if (!is_own)
-        {
-            before = s_clipboard.own;
-            s_clipboard.own = EMBED_NULL;
-        }
-        else if ((s_clipboard.own == EMBED_NULL) && (offered != EMBED_NULL))
-        {
-            // the event of an older selection came between the copy and its own offer, and the copy comes back
-            offered->held += 1u;
-            s_clipboard.own = offered;
-        }
-    }
-    wayland_clipboard_unlocked();
-    wayland_copied_let_go(before);
+    WaylandClipboardJob job = {.copied = offered, .types = types, .is_own = is_own};
+    job_ring_run(&s_clipboard_jobs, wayland_selection_job, &job);
+    wayland_copied_let_go(job.before);
 }
 
 // one event of the wl_data_device
@@ -693,6 +754,17 @@ static void wayland_device_event(WaylandDisplay *display, WaylandEvent *event)
     }
 }
 
+// the job of a cancel of the last selection: the copy `copied` goes, where no later copy waits for the compositor
+static void wayland_cancelled_job(void *context)
+{
+    WaylandClipboardJob *const job = context;
+    if (!s_clipboard.changed && (s_clipboard.own == job->copied))
+    {
+        job->before = s_clipboard.own;
+        s_clipboard.own = EMBED_NULL;
+    }
+}
+
 // one event of a copy that the compositor holds: a program that pastes it, or its end
 static void wayland_source_event(WaylandDisplay *display, WaylandSource *source, WaylandEvent *event)
 {
@@ -711,19 +783,13 @@ static void wayland_source_event(WaylandDisplay *display, WaylandSource *source,
     {
         return;
     }
-    WaylandCopied *before = EMBED_NULL;
+    WaylandClipboardJob job = {.copied = source->copied};
     if (source->id == s_clipboard.source)
     {
         s_clipboard.source = 0u;
-        wayland_clipboard_locked();
-        if (!s_clipboard.changed && (s_clipboard.own == source->copied))
-        {
-            before = s_clipboard.own;
-            s_clipboard.own = EMBED_NULL;
-        }
-        wayland_clipboard_unlocked();
+        job_ring_run(&s_clipboard_jobs, wayland_cancelled_job, &job);
     }
-    wayland_copied_let_go(before);
+    wayland_copied_let_go(job.before);
     // a program that pastes this copy still holds its record, and gets the rest of it
     wayland_source_ended(display->wire, source);
 }
@@ -799,6 +865,20 @@ void wayland_clipboard_open(WaylandDisplay *display)
     clipboard_window_set(&s_clipboard_calls);
 }
 
+// the job of the close: the copy and the pastes that wait, taken from the part between the threads
+static void wayland_clipboard_close_job(void *context)
+{
+    WaylandClipboardJob *const job = context;
+    job->copied = s_clipboard.own;
+    s_clipboard.own = EMBED_NULL;
+    s_clipboard.types = 0u;
+    for (unsigned int at = 0u; at < WAYLAND_ASKS; at += 1u)
+    {
+        job->asks[at] = s_clipboard.asks[at];
+        s_clipboard.asks[at].waits = 0;
+    }
+}
+
 void wayland_clipboard_close(void)
 {
     clipboard_window_set(EMBED_NULL);
@@ -814,24 +894,15 @@ void wayland_clipboard_close(void)
         wayland_copied_let_go(s_clipboard.sources[at].copied);
         s_clipboard.sources[at] = (WaylandSource){0u, EMBED_NULL, 0};
     }
-    int descriptors[WAYLAND_ASKS];
-    wayland_clipboard_locked();
-    WaylandCopied *const own = s_clipboard.own;
-    s_clipboard.own = EMBED_NULL;
-    s_clipboard.types = 0u;
+    WaylandClipboardJob job = {0};
+    job_ring_run(&s_clipboard_jobs, wayland_clipboard_close_job, &job);
+    wayland_copied_let_go(job.copied);
     for (unsigned int at = 0u; at < WAYLAND_ASKS; at += 1u)
     {
-        descriptors[at] = s_clipboard.asks[at].waits ? s_clipboard.asks[at].descriptor : -1;
-        s_clipboard.asks[at].waits = 0;
-    }
-    wayland_clipboard_unlocked();
-    wayland_copied_let_go(own);
-    for (unsigned int at = 0u; at < WAYLAND_ASKS; at += 1u)
-    {
-        if (descriptors[at] >= 0)
+        if (job.asks[at].waits)
         {
             // the paste that waits on the pipe reads its end
-            (void)kernel_close(descriptors[at]);
+            (void)kernel_close(job.asks[at].descriptor);
         }
     }
 }
