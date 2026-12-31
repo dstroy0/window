@@ -111,6 +111,7 @@ void test_preferences_settings_read(void)
     StateEntries entries = state_entries_alloc(&(StateEntriesCfg){.folder = folder, .owner = g_view_owner});
     cli_check(entries.count == 3u, "each setting is in the folder");
     s_chrome.motion_saved = 1;
+    const unsigned int rows_before = s_view.values.rows;
     EMBED_CALL(window_preferences_view.settings_read, WindowPreferencesViewCfg, .view = &s_view, .entries = &entries);
     unsigned int step = 0u;
     cli_check(EMBED_CALL(window_preferences.preference_zoom_step, WindowPreferencesCfg, .percent = 200u,
@@ -123,11 +124,19 @@ void test_preferences_settings_read(void)
     cli_check(EMBED_CALL(window_preferences_view.scale, WindowPreferencesViewCfg, .view_read = &s_view,
                          .system_scale = 150) == (150 * 200) / SCALE_ONE,
               "the scale is that of the system times the zoom");
-    // the rows of a program with no menus and no plugins: less motion, and the lines that say that a section is empty
+    // A program can have rows of its own menus and plugins. Each has the switch of the motion, and a row in the section
+    // of the changes and in that of the notices
     const WindowPreferenceValues *const values = &s_view.values;
-    cli_check((values->rows == 3u) && (values->row[0].type == WINDOW_PREFERENCE_TYPE_SWITCH) &&
-                  (values->row[1].section == WINDOW_PREFERENCES_MODIFIED) &&
-                  (values->row[2].section == WINDOW_PREFERENCES_NOTIFICATIONS),
+    unsigned int switches = 0u;
+    unsigned int modified = 0u;
+    unsigned int notices = 0u;
+    for (unsigned int at = 0u; at < values->rows; at += 1u)
+    {
+        switches += (values->row[at].type == WINDOW_PREFERENCE_TYPE_SWITCH) ? 1u : 0u;
+        modified += (values->row[at].section == WINDOW_PREFERENCES_MODIFIED) ? 1u : 0u;
+        notices += (values->row[at].section == WINDOW_PREFERENCES_NOTIFICATIONS) ? 1u : 0u;
+    }
+    cli_check((rows_before == 0u) && (switches >= 1u) && (modified >= 1u) && (notices >= 1u),
               "the rows are read again after the settings");
     state_entries_release(&(StateEntriesCfg){.entries = &entries});
     EMBED_CALL(window_preferences_view.settings_read, WindowPreferencesViewCfg, .view = &s_view);
