@@ -72,8 +72,8 @@ static unsigned int glyphs_face_style(unsigned int face)
 }
 
 // the face `face`, read from the file that the system of the caller holds for it. The call reads the ranges of the
-// character map through the work part of the glyphs. It then keeps them after the file, in the segment of the face in
-// the block. The result is 1, or 0 where the system has no such face. It is also 0 where the file passes the segment,
+// character map after the file, in the segment of the face in the block. The result is 1, or 0 where the system has no
+// such face. It is also 0 where the file passes the segment,
 // or where it holds no font
 EMBED_INLINE int glyphs_face_read(const GlyphsCtx *args)
 {
@@ -88,12 +88,12 @@ EMBED_INLINE int glyphs_face_read(const GlyphsCtx *args)
     const unsigned long long data_bytes = (size + GLYPHS_FILE_SLACK + 7ULL) & ~7ULL;
     unsigned char *const data = EMBED_CALL(block_part.span, BlockPartCfg, .part = BLOCK_FACES, .segment = args->face,
                                            .bytes = data_bytes + ranges_bytes);
-    unsigned int (*const ranges)[3] = (unsigned int (*)[3])(void *)EMBED_CALL(
-        block_part.span, BlockPartCfg, .part = BLOCK_GLYPH_WORK, .bytes = ranges_bytes);
-    if ((data == EMBED_NULL) || (ranges == EMBED_NULL) || !s_glyphs.faces->read(args->face, data, size))
+    if ((data == EMBED_NULL) || !s_glyphs.faces->read(args->face, data, size))
     {
         return 0;
     }
+    // the ranges lie after the file's bytes and slack, on a word's boundary
+    unsigned int (*const ranges)[3] = (unsigned int (*)[3])(void *)(data + data_bytes);
     memor.set(&(MemoriaCfg){.dst = data + size, .val = 0, .bytes = GLYPHS_FILE_SLACK});
     Font *const font = &s_glyphs.face[args->face];
     if (!EMBED_CALL(font_data.read, FontDataCfg, .font_out = font, .data = data, .size = size, .ranges = ranges,
@@ -101,11 +101,7 @@ EMBED_INLINE int glyphs_face_read(const GlyphsCtx *args)
     {
         return 0;
     }
-    const unsigned long long bytes = (unsigned long long)font->ranges * EMBED_SIZEOF(ranges[0]);
-    // the ranges lie after the file's bytes and slack, on a word's boundary
-    unsigned int (*const saved)[3] = (unsigned int (*)[3])(void *)(data + data_bytes);
-    memor.cpy(&(MemoriaCfg){.dst = saved, .src = ranges, .bytes = bytes});
-    font->range = saved;
+    font->range = ranges;
     s_glyphs.data[args->face] = data;
     s_glyphs.data_size[args->face] = size;
     return 1;
@@ -200,8 +196,18 @@ int glyphs_init(const GlyphsCfg *args)
     s_glyphs.has[FACE_TEXT] = EMBED_CALL(glyphs_face_read, GlyphsCtx, .face = FACE_TEXT);
     if (!s_glyphs.has[FACE_CODE])
     {
+        // a file that the system has, and that the window does not read, is not the same as no file
+        unsigned long long size = 0ULL;
+        const int there = s_glyphs.faces->size(FACE_CODE, &size);
         window_glyphs.free(args);
-        mmgr_line_put(args->err_msg, "the system has no monospace font the window reads");
+        if (!there)
+        {
+            mmgr_line_put(args->err_msg, "the system has no monospace font the window reads");
+            return 0;
+        }
+        mmgr_line_put(args->err_msg, "the window does not read the monospace font of the system, a file of ");
+        mmgr_line_decimal(args->err_msg, size, 1u);
+        mmgr_line_put(args->err_msg, " bytes");
         return 0;
     }
     return 1;

@@ -8,8 +8,8 @@
 #ifndef BLOCK_H
 #define BLOCK_H
 #include "../graphics/frame_buffer/framebuffer.h"
-#include "graphics/raster/raster.h"
 #include "embed_dispatch_layout.h"
+#include "graphics/raster/raster.h"
 #include "memoria_anularis/memoria_anularis.h"
 
 typedef struct BlockSizeCfg BlockSizeCfg;
@@ -21,7 +21,12 @@ typedef struct BlockFramebufferCfg BlockFramebufferCfg;
 // buffer at
 #define BLOCK_POSITION (64ULL << 10u)
 
-// The parts, each named with its segments. A segment holds one raster of the largest monitor.
+// the bytes that a segment of the faces holds at the least: the file of a face with its slack and its ranges. The size
+// of a font does not follow the size of a monitor
+#define BLOCK_FACE_BYTES (32ULL << 20u)
+
+// The parts, each named with its segments. A segment holds one raster of the largest monitor. A segment of the faces
+// holds BLOCK_FACE_BYTES where that is more.
 //   - the rasters hold one each. A ground holds two: the one that the window draws from, and the one that a paint
 //     draws into.
 //   - the glyph cells, the busy indicator and the faces span theirs.
@@ -55,8 +60,8 @@ enum
 
 // the block reserved for a monitor `width` by `height`, with nothing of it committed. The result is 1, or 0 where there
 // is no size or the system gave no pages.
-// Then the block given back whole, each part with it. Then the bytes of one raster of the largest monitor, the capacity
-// of a segment, 0 where the block has no pages
+// Then the block given back whole, each part with it. Then the bytes of one raster of the largest monitor, the least
+// capacity of a segment, 0 where the block has no pages
 int block_init(const BlockSizeCfg *args);
 void block_free(const BlockSizeCfg *args);
 unsigned long long block_raster_bytes(const BlockSizeCfg *args);

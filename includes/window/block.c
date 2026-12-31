@@ -23,13 +23,15 @@ static const unsigned int s_segments[BLOCK_COUNT] = {BLOCK_PARTS(BLOCK_SEGMENTS_
     _Static_assert((segments_) <= BLOCK_SEGMENTS_MAX, "the part " #name_ " passes BLOCK_SEGMENTS_MAX");
 BLOCK_PARTS(BLOCK_SEGMENTS_BOUNDED)
 
-// The block: its pages and their bytes, and the bytes of a segment. Then the place of each part from the start of the
-// pages. Last, how far the commit of the pages of each segment goes from its start
+// The block: its pages and their bytes, and the bytes of one raster of the largest monitor. Then the bytes of a segment
+// of each part, and the place of each part from the start of the pages. Last, how far the commit of the pages of each
+// segment goes from its start
 typedef struct
 {
     unsigned char *pages;
     unsigned long long bytes;
-    unsigned long long segment;
+    unsigned long long raster;
+    unsigned long long segment[BLOCK_COUNT];
     unsigned long long at[BLOCK_COUNT];
     unsigned long long committed[BLOCK_COUNT][BLOCK_SEGMENTS_MAX];
     const BlockPages *system;
@@ -49,8 +51,8 @@ int block_init(const BlockSizeCfg *args)
         return 1;
     }
     const unsigned long long pitch = EMBED_CALL(frame_buffer_raster_width.pitch, RasterWidthCfg, .width = args->width);
-    const unsigned long long segment = block_positioned(pitch * args->height * EMBED_SIZEOF(Color));
-    if ((args->height == 0u) || (segment == 0ULL))
+    const unsigned long long raster = block_positioned(pitch * args->height * EMBED_SIZEOF(Color));
+    if ((args->height == 0u) || (raster == 0ULL))
     {
         return 0;
     }
@@ -58,7 +60,8 @@ int block_init(const BlockSizeCfg *args)
     for (unsigned int part = 0u; part < BLOCK_COUNT; part += 1u)
     {
         s_block.at[part] = bytes;
-        bytes += segment * s_segments[part];
+        s_block.segment[part] = ((part == BLOCK_FACES) && (raster < BLOCK_FACE_BYTES)) ? BLOCK_FACE_BYTES : raster;
+        bytes += s_block.segment[part] * s_segments[part];
     }
     s_block.system = args->pages;
     s_block.pages = (args->pages != EMBED_NULL) ? args->pages->reserve(bytes) : EMBED_NULL;
@@ -67,7 +70,7 @@ int block_init(const BlockSizeCfg *args)
         return 0;
     }
     s_block.bytes = bytes;
-    s_block.segment = segment;
+    s_block.raster = raster;
     memor.set(&(MemoriaCfg){.dst = s_block.committed, .val = 0, .bytes = EMBED_SIZEOF(s_block.committed)});
     return 1;
 }
@@ -85,7 +88,7 @@ void block_free(const BlockSizeCfg *args)
 unsigned long long block_raster_bytes(const BlockSizeCfg *args)
 {
     (void)args;
-    return s_block.segment;
+    return s_block.raster;
 }
 
 // The range of a part: the part, where the range starts from the part's start, and its bytes
@@ -104,18 +107,17 @@ EMBED_INLINE int block_range_committed(const BlockRange *args)
     {
         return 0;
     }
-    const unsigned long long capacity = s_block.segment * s_segments[args->part];
+    const unsigned long long each = s_block.segment[args->part];
+    const unsigned long long capacity = each * s_segments[args->part];
     if ((args->offset > capacity) || (args->bytes > capacity - args->offset))
     {
         return 0;
     }
     const unsigned long long end = args->offset + args->bytes;
-    for (unsigned long long segment = args->offset / s_block.segment; (segment * s_block.segment) < end;
-         segment += 1ULL)
+    for (unsigned long long segment = args->offset / each; (segment * each) < end; segment += 1ULL)
     {
-        const unsigned long long segment_start = segment * s_block.segment;
-        const unsigned long long inside =
-            ((end - segment_start) < s_block.segment) ? (end - segment_start) : s_block.segment;
+        const unsigned long long segment_start = segment * each;
+        const unsigned long long inside = ((end - segment_start) < each) ? (end - segment_start) : each;
         const unsigned long long reached = block_positioned(inside);
         unsigned long long *const committed = &s_block.committed[args->part][segment];
         if (reached <= *committed)
@@ -136,12 +138,13 @@ EMBED_INLINE int block_range_committed(const BlockRange *args)
 // result is 1, or 0 where the block has no pages, the part or segment is none, or `bytes` pass the segment
 EMBED_INLINE int block_committed(const BlockPartCfg *args)
 {
-    if ((args->part >= BLOCK_COUNT) || (args->segment >= s_segments[args->part]) || (args->bytes > s_block.segment))
+    if ((args->part >= BLOCK_COUNT) || (args->segment >= s_segments[args->part]) ||
+        (args->bytes > s_block.segment[args->part]))
     {
         return 0;
     }
     return EMBED_CALL(block_range_committed, BlockRange, .part = args->part,
-                      .offset = (unsigned long long)args->segment * s_block.segment, .bytes = args->bytes);
+                      .offset = (unsigned long long)args->segment * s_block.segment[args->part], .bytes = args->bytes);
 }
 
 unsigned char *block_take(const BlockPartCfg *args)
@@ -173,9 +176,9 @@ mmgr_ring *block_ring(const BlockPartCfg *args)
     // power of two
     return anularis.init(&(AnularisCfg){.ring = s_rings[args->part],
                                         .buf = s_block.pages + s_block.at[args->part],
-                                        .capacity = (embed_word)(s_block.segment * s_segments[args->part]),
+                                        .capacity = (embed_word)(s_block.segment[args->part] * s_segments[args->part]),
                                         .segment_count = s_segments[args->part],
-                                        .segment_bytes = (embed_word)s_block.segment})
+                                        .segment_bytes = (embed_word)s_block.segment[args->part]})
                ? s_rings[args->part]
                : EMBED_NULL;
 }
@@ -191,7 +194,7 @@ unsigned char *window_block_span(const BlockPartCfg *args)
     {
         return EMBED_NULL;
     }
-    return s_block.pages + s_block.at[args->part] + ((unsigned long long)args->segment * s_block.segment);
+    return s_block.pages + s_block.at[args->part] + ((unsigned long long)args->segment * s_block.segment[args->part]);
 }
 
 int block_raster_init(const BlockRasterCfg *args)
@@ -212,8 +215,9 @@ void block_part_given(const BlockPartCfg *args)
     unsigned long long *const committed = &s_block.committed[args->part][args->segment];
     if (*committed != 0ULL)
     {
-        s_block.system->decommit(
-            s_block.pages + s_block.at[args->part] + ((unsigned long long)args->segment * s_block.segment), *committed);
+        s_block.system->decommit(s_block.pages + s_block.at[args->part] +
+                                     ((unsigned long long)args->segment * s_block.segment[args->part]),
+                                 *committed);
         *committed = 0ULL;
     }
 }
