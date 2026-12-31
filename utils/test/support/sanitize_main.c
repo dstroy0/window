@@ -11,12 +11,18 @@
 // own, as the record of the platform has (linux_process_calls.c).
 //
 // The pages of a program go through mmap and munmap of the C library here, in the place of the calls to the kernel. The
-// sanitizer follows those two, and thus it knows that the pages of an address are new. It then does not compare a use of
-// them with a use of the pages before them
+// sanitizer follows those two, and thus it knows that the pages of an address are new. It then does not compare a use
+// of them with a use of the pages before them
+//
+// A child process comes from fork of the C library here, and not from the clone of the platform. The sanitizer has
+// locks of its own, and its handlers of fork take them before the child begins and free them after. With a bare clone,
+// the child has a copy of a lock that another thread took. No thread of the child frees it, and the child waits with no
+// end
 #include <errno.h>
 #include <pthread.h>
 #include <sys/auxv.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 #include "platform/posix/linux/linux_runtime.h"
 #include "platform/posix/posix_kernel.h"
@@ -43,6 +49,13 @@ void *kernel_mmap(void *address, embed_word bytes, int protection, int flags, in
 int kernel_munmap(void *address, embed_word bytes)
 {
     return (munmap(address, bytes) == 0) ? 0 : linux_answered_int(-(long)errno);
+}
+
+kernel_pid kernel_fork(void)
+{
+    const pid_t child = fork();
+    // the platform reads the error from its own word
+    return (child < 0) ? (kernel_pid)linux_answered_int(-(long)errno) : (kernel_pid)child;
 }
 
 // gives back the pages of the record of a thread
