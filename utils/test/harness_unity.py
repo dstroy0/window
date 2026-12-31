@@ -70,6 +70,10 @@ WINDOW_WORDS = ["-DBLOCK_PARTS_OWN(part_)=part_(THEME_IMAGE,1u)part_(DIALOG,1u)p
 SUITE_LIMIT_S = 300
 SANITIZED_LIMIT_S = 4 * SUITE_LIMIT_S
 
+# The builds that run at once while the suites run. Two processors stay free for the suite that runs, since its limit counts
+# the time of the clock. A suite can start a program at a low priority, and builds on each processor would leave it none
+BUILDS_BESIDE_A_SUITE = max(1, (os.cpu_count() or 1) - 2)
+
 # What Unity's generate_test_runner.rb collects, and the shape that a case has to have, which the generator collects.
 UNITY_CASE = re.compile(r"^[ \t]*void[ \t]+(test_\w+)[ \t]*\([ \t]*(?:void)?[ \t]*\)", re.M)
 NEAR_MISS = re.compile(r"^[ \t]*void[ \t]+(\w+)[ \t]*\([ \t]*(?:void)?[ \t]*\)[ \t]*\r?\n[ \t]*\{", re.M)
@@ -229,19 +233,20 @@ def window_suite(root, suite_dir):
 
 
 def link_words(root):
-    """The thin LTO link flags matching deps/export/includes/program/build_parts/lto_words.sh. The library is bitcode, and a suite links it through lld."""
+    """The thin LTO link flags matching deps/export/includes/program/build_parts/lto_words.sh. The library is bitcode, and a
+    suite links it through lld. Each link of lld takes one thread, as the harness runs one build to a processor."""
     cache = os.path.join(root, "build", "lto_cache").replace("\\", "/")
     os.makedirs(cache, exist_ok=True)
     words = ["-flto=thin"]
     if sys.platform == "win32":
-        return words + ["-fuse-ld=lld", "-Wl,/lldltocache:" + cache, "-Wl,/lldltocachepolicy:cache_size_bytes=8g"]
+        return words + ["-fuse-ld=lld", "-Wl,/lldltocache:" + cache, "-Wl,/lldltocachepolicy:cache_size_bytes=8g", "-Wl,/opt:lldltojobs=1", "-Wl,/threads:1"]
     if sys.platform == "darwin":
         return words + ["-Wl,-cache_path_lto," + cache]
     # the linker of LLVM, beside its clang, under the name a system gives it with its version or without
     for name in ("ld.lld", "ld.lld-21", "ld.lld-20", "ld.lld-19", "ld.lld-18", "ld.lld-17"):
         found = toolchain_where.where("llvm", name, quiet=True)
         if found:
-            return words + ["-fuse-ld=" + found, "-Wl,--thinlto-cache-dir=" + cache, "-Wl,--thinlto-cache-policy=cache_size_bytes=8g"]
+            return words + ["-fuse-ld=" + found, "-Wl,--thinlto-cache-dir=" + cache, "-Wl,--thinlto-cache-policy=cache_size_bytes=8g", "-Wl,--thinlto-jobs=1", "-Wl,--threads=1"]
     return words
 
 
@@ -458,9 +463,10 @@ def suite_built(root, suite_dir, unity, library, target, suffix, libraries, run,
     if missed:
         return None, "  %s: the generator skips %s; rename each to test_<name>" % (name, ", ".join(missed))
     runner = os.path.join(suite_dir, GENERATED_RUNNER)
-    # Each line of the report goes to the system as Unity ends it, through the line of the platform. The buffer of a C
-    # library keeps the report to the end of the process, and an end before its flush leaves none
-    unity_words = ["-DUNITY_OUTPUT_CHAR(a)=cli_unity_output_char(a)", "-DUNITY_OUTPUT_CHAR_HEADER_DECLARATION=cli_unity_output_char(int)"]
+    # The report goes through the line of the platform, which keeps it to the end of the process where it goes to a file.
+    # Unity flushes that line as each case ends. Thus the report of a suite that the harness stops names each case that ended
+    unity_words = ["-DUNITY_OUTPUT_CHAR(a)=cli_unity_output_char(a)", "-DUNITY_OUTPUT_CHAR_HEADER_DECLARATION=cli_unity_output_char(int)",
+                   "-DUNITY_OUTPUT_FLUSH()=platform_line_flushed()", "-DUNITY_OUTPUT_FLUSH_HEADER_DECLARATION=platform_line_flushed(void)"]
     # Unity on Linux, with no C library, has no math of the system. Its jump out of a failed or ignored test goes through
     # the support code's own setjmp (suite_jump.h), not <setjmp.h>. Windows and macOS keep their C library's
     if target.endswith("-linux-gnu") or target.endswith("-linux-musl"):
@@ -545,7 +551,9 @@ def program_ran(name, program, run, env, limit=SUITE_LIMIT_S):
         try:
             ran = subprocess.run(emulated(program), cwd=run, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err, timeout=limit, check=False)
         except subprocess.TimeoutExpired:
-            print("  %s: stopped after %d s" % (name, limit), flush=True)
+            with open(out_path, encoding="utf-8", errors="replace") as written:
+                ended = [line.split(":")[2] for line in written if line.count(":") > 2]
+            print("  %s: stopped after %d s, %s" % (name, limit, ("past " + ended[-1]) if ended else "in its first case"), flush=True)
             return 0, 0, True
     seconds = time.monotonic() - began
     with open(out_path, encoding="utf-8", errors="replace") as out:
@@ -609,9 +617,9 @@ def run_suites(root, names, library_built, sanitize=""):
     # A tree that is no checkout of git, as a container's copy, has no ids to key a suite with: each suite builds again
     checkout = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=root, capture_output=True, check=False).returncode == 0
     keys = suite_keys(root, library) if checkout else None
-    # The suites build at once, one build to a processor, and each runs in its order as soon as its build ends. The
-    # runs go one at a time, as suites share the fixtures of the tree
-    with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+    # The suites build at once, and each runs in its order as soon as its build ends. The runs go one at a time, as suites
+    # share the fixtures of the tree
+    with concurrent.futures.ThreadPoolExecutor(max_workers=BUILDS_BESIDE_A_SUITE) as pool:
         builds = [pool.submit(suite_built, root, suite_dir, unity, library, target, suffix, libraries, run, flags, keys) for suite_dir in suites]
         for suite_dir, build in zip(suites, builds):
             name = os.path.basename(suite_dir)
