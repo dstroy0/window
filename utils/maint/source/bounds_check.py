@@ -2,9 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 # The copies of a text whose bytes are the text's own length, each one kept to the room of the place it goes to.
 #
-# A copy here is memor.cpy, and its bytes count the text with cellul.len under the pool's whole size, POOL_BYTES.
-# That count has no bound but the text's own end. Thus such a copy is sound only where the place holds the text. The
-# length counts either in the copy's bytes or in a name that the function sets to it before.
+# A copy here is memor.cpy, and its bytes count the text with cellul.len. The cap of that count is the pool's whole size,
+# POOL_BYTES, or PLATFORM_TEXT_TO_TERMINATOR. Such a count has no bound but the text's own end. Thus the copy is sound
+# only where the place holds the text. The length counts either in the copy's bytes or in a name that the function sets
+# to it before. A call has its record as &(MemoriaCfg){...}, or as the words of EMBED_CALL after the name of the record.
+#
+# Each run first reads SAMPLE, a text of this file with each form of a call and each cap. The run ends with 1 where it
+# does not find just the copies that SAMPLE marks, as a check that sees no copy also reports none.
 #
 # clang's own reading of each file gives the type of the place and of the text. An array that goes into an array no
 # smaller passes. A literal that its place holds passes too. Every other copy needs a row of bounds_read.tsv. The row
@@ -20,9 +24,9 @@
 # caller only where the function is static, and where it names no other file. A static function can get its arguments from
 # a public one. Its reason then names the file of the caller, and the second condition refuses it.
 #
-# The run ends with 1 in six cases. A copy has no row, or a bounded copy changed since its read. A row matches no copy,
-# or the unread pass their ceiling. A reason rests on callers that it cannot know. Or clang reads a file with an error.
-# --rows prints a row for each copy that has none, to fill in and add.
+# The run ends with 1 in six more cases. A copy has no row, or a bounded copy changed since its read. A row matches no
+# copy, or the unread pass their ceiling. A reason rests on callers that it cannot know. Or clang reads a file with an
+# error. --rows prints a row for each copy that has none, to fill in and add.
 #
 # The compile commands come from utils/maint/engine/clangd_database.py, which needs no build. clang's library comes from
 # the libclang package where pip put it. Else it comes from the newest LLVM of the system.
@@ -43,14 +47,36 @@ while (ROOT != os.path.dirname(ROOT)) and not os.path.isfile(os.path.join(ROOT, 
 TREES = ("includes",)
 READ = os.path.join(ROOT, "utils", "maint", "source", "bounds_read.tsv")
 DATABASE = os.path.join(ROOT, "build", "bounds", "compile_commands.json")
-START = re.compile(r"memor\.cpy\(\s*&\(MemoriaCfg\)\s*\{")
+START = re.compile(r"memor\.cpy(?:\(\s*&\(MemoriaCfg\)\s*\{|\s*,\s*MemoriaCfg\s*,)")
 FIELD = re.compile(r"\.(dst|src|bytes)\s*=\s*")
-UNBOUNDED = re.compile(r"cellul\.len\(\s*&\(CatenaFinitaCfg\)\s*\{[^{}]*\.cap\s*=\s*POOL_BYTES")
+UNBOUNDED = re.compile(r"cellul\.len(?:\(\s*&\(CatenaFinitaCfg\)\s*\{|\s*,\s*CatenaFinitaCfg\s*,)[^{};]*"
+                       r"\.cap\s*=\s*(?:POOL_BYTES|PLATFORM_TEXT_TO_TERMINATOR)")
 HEAD = re.compile(r"^(?:static |EMBED_INLINE )?(?:const )?[A-Za-z_][\w ]*?\**\s*\**(\w+)"
                   r"\((?:const )?[\w ]+\*?\s*\w*\)\s*$", re.M)
 CEILING = re.compile(r"^# unread ceiling: (\d+)$")
 CALLER = re.compile(r"\bcall(?:er|ers|s)\b", re.I)
 SOURCE = re.compile(r"\b(\w+\.c)\b")
+# a text with each form of a call and each cap. The check must find the copies whose place is `found`, and no other
+SAMPLE = "\n".join((
+    "static void sample_record(const SampleCfg *args)",
+    "{",
+    "    memor.cpy(&(MemoriaCfg){.dst = found, .src = one,",
+    "                            .bytes = cellul.len(&(CatenaFinitaCfg){.src = one, .cap = POOL_BYTES}) + 1u});",
+    "    EMBED_CALL(memor.cpy, MemoriaCfg, .dst = found, .src = two,",
+    "               .bytes = EMBED_CALL(cellul.len, CatenaFinitaCfg, .src = two, .cap = POOL_BYTES));",
+    "    memor.cpy(&(MemoriaCfg){.dst = bounded, .src = one,",
+    "                            .bytes = cellul.len(&(CatenaFinitaCfg){.src = one, .cap = 64u})});",
+    "}",
+    "",
+    "void sample_named(const SampleCfg *args)",
+    "{",
+    "    const embed_word bytes =",
+    "        EMBED_CALL(cellul.len, CatenaFinitaCfg, .src = (args->name), .cap = PLATFORM_TEXT_TO_TERMINATOR);",
+    "    EMBED_CALL(memor.cpy, MemoriaCfg, .dst = found, .src = args->name, .bytes = bytes);",
+    "    EMBED_CALL(memor.cpy, MemoriaCfg, .dst = bounded, .src = args->name, .bytes = 8u);",
+    "}",
+    ""))
+SAMPLE_FOUND = [("sample_record", "one"), ("sample_record", "two"), ("sample_named", "args->name")]
 
 
 def squash(text):
@@ -59,12 +85,12 @@ def squash(text):
 
 
 def balanced(text, at):
-    """the text from `at`, just past an opening brace, to the brace that closes it"""
+    """the text from `at`, just past the opening of a record, to the bracket that closes it"""
     depth = 1
     for end in range(at, len(text)):
-        if text[end] == "{":
+        if text[end] in "({[":
             depth += 1
-        elif text[end] == "}":
+        elif text[end] in ")}]":
             depth -= 1
             if depth == 0:
                 return text[at:end]
@@ -119,34 +145,47 @@ def unbounded(bytes_text, body):
     return False
 
 
+def copies_of(text, path):
+    """each copy of `text`, the source at `path`, whose bytes count a text without bound: its file, line, function, place,
+    text and order in the function"""
+    found = []
+    seen = {}
+    for match in START.finditer(text):
+        copy = fields(balanced(text, match.end()))
+        if not {"dst", "src", "bytes"} <= set(copy):
+            continue
+        function, start, static = function_of(text, match.start())
+        if not unbounded(copy["bytes"], text[start:match.start()]):
+            continue
+        key = (function, squash(copy["dst"]), squash(copy["src"]))
+        seen[key] = seen.get(key, 0) + 1
+        # The function's text from its head to the copy's end, its white space left out. A read of the copy rests on it,
+        # since a check that bounds the copy comes before it
+        end = text.find(";", match.end())
+        digest = hashlib.sha256(squash(text[start:end]).encode("utf-8")).hexdigest()[:16]
+        found.append({"path": path, "line": text.count("\n", 0, match.start()) + 1, "function": function,
+                      "dst": copy["dst"], "src": copy["src"], "order": seen[key], "digest": digest, "static": static})
+    return found
+
+
+def sample_seen():
+    """whether the check finds just the copies of SAMPLE that have no bound"""
+    found = copies_of(SAMPLE, "SAMPLE")
+    return ([(copy["function"], copy["src"]) for copy in found] == SAMPLE_FOUND and
+            all(copy["dst"] == "found" for copy in found))
+
+
 def candidates():
-    """each copy whose bytes count a text without bound: its file, line, function, place, text and order in it"""
+    """each copy of the sources under TREES whose bytes count a text without bound"""
     found = []
     for tree in TREES:
         for folder, folders, names in os.walk(os.path.join(ROOT, tree)):
             folders.sort()
             for name in sorted(names):
-                if not name.endswith(".c"):
-                    continue
-                path = os.path.relpath(os.path.join(folder, name), ROOT).replace(os.sep, "/")
-                text = open(os.path.join(ROOT, path), encoding="utf-8", errors="replace").read()
-                seen = {}
-                for match in START.finditer(text):
-                    copy = fields(balanced(text, match.end()))
-                    if not {"dst", "src", "bytes"} <= set(copy):
-                        continue
-                    function, start, static = function_of(text, match.start())
-                    if not unbounded(copy["bytes"], text[start:match.start()]):
-                        continue
-                    key = (function, squash(copy["dst"]), squash(copy["src"]))
-                    seen[key] = seen.get(key, 0) + 1
-                    # The function's text from its head to the copy's end, its white space left out. A read of the
-                    # copy rests on it, since a check that bounds the copy comes before it
-                    end = text.find(";", match.end())
-                    digest = hashlib.sha256(squash(text[start:end]).encode("utf-8")).hexdigest()[:16]
-                    found.append({"path": path, "line": text.count("\n", 0, match.start()) + 1, "function": function,
-                                  "dst": copy["dst"], "src": copy["src"], "order": seen[key], "digest": digest,
-                                  "static": static})
+                if name.endswith(".c"):
+                    path = os.path.relpath(os.path.join(folder, name), ROOT).replace(os.sep, "/")
+                    with open(os.path.join(ROOT, path), encoding="utf-8", errors="replace") as handle:
+                        found += copies_of(handle.read(), path)
     return found
 
 
@@ -272,6 +311,9 @@ def main():
     parser.add_argument("--rows", action="store_true", help="print a row for each copy that has none")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="the files read at once")
     args = parser.parse_args()
+    if not sample_seen():
+        print("bounds_check: the check does not find the copies of its own sample")
+        return 1
     found = candidates()
     flags = database()
     by_file = {}
