@@ -287,6 +287,30 @@ void test_a_window_off_its_normal_place_keeps_its_client(void)
     window_checks_ended();
 }
 
+void test_the_client_scales_alone_to_another_monitor(void)
+{
+#if defined(_WIN32)
+    const WindowArea area = main_area();
+    System *const system = opened(&(WindowPosition){area.x + 100, area.y + 100, WIDE, TALL, 0}, 1);
+    const int dots = (int)GetDpiForWindow(system->window);
+    unsigned int right = 0u;
+    for (int next = 96; next <= 288; next += 24)
+    {
+        // the system asks for the size on a monitor of `next` dots an inch
+        SIZE size = {0, 0};
+        const LRESULT given = SendMessageW(system->window, WM_GETDPISCALEDSIZE, (WPARAM)next, (LPARAM)&size);
+        RECT outer = {0, 0, MulDiv(WIDE, next, dots), MulDiv(TALL, next, dots)};
+        AdjustWindowRectExForDpi(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0u, (UINT)next);
+        right += (given && (size.cx == (outer.right - outer.left)) && (size.cy == (outer.bottom - outer.top))) ? 1u : 0u;
+    }
+    cli_check(right == 9u, "the client has its size at each scale, and the frame of that scale is outside it");
+    closed(system);
+#else
+    cli_check(1, "the body in the suite is a part of Windows");
+#endif
+    window_checks_ended();
+}
+
 void test_a_window_comes_in_sight(void)
 {
 #if defined(_WIN32)

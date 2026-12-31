@@ -11,6 +11,7 @@ extern void test_the_client_keeps_its_size_and_place(void);
 extern void test_a_place_given_back_opens_the_same_window(void);
 extern void test_the_caption_stays_in_the_area(void);
 extern void test_a_window_off_its_normal_place_keeps_its_client(void);
+extern void test_the_client_scales_alone_to_another_monitor(void);
 extern void test_a_window_comes_in_sight(void);
 
 
@@ -89,6 +90,8 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
       UNITY_PRINT_EOL();
       UnityPrint("  test_a_window_off_its_normal_place_keeps_its_client");
       UNITY_PRINT_EOL();
+      UnityPrint("  test_the_client_scales_alone_to_another_monitor");
+      UNITY_PRINT_EOL();
       UnityPrint("  test_a_window_comes_in_sight");
       UNITY_PRINT_EOL();
       return 0;
@@ -101,7 +104,8 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
   run_test(test_a_place_given_back_opens_the_same_window, "test_a_place_given_back_opens_the_same_window", 201);
   run_test(test_the_caption_stays_in_the_area, "test_the_caption_stays_in_the_area", 225);
   run_test(test_a_window_off_its_normal_place_keeps_its_client, "test_a_window_off_its_normal_place_keeps_its_client", 251);
-  run_test(test_a_window_comes_in_sight, "test_a_window_comes_in_sight", 290);
+  run_test(test_the_client_scales_alone_to_another_monitor, "test_the_client_scales_alone_to_another_monitor", 290);
+  run_test(test_a_window_comes_in_sight, "test_a_window_comes_in_sight", 314);
 
   return UNITY_END();
 }

@@ -164,6 +164,7 @@ typedef struct
     DWORD flags;
     unsigned int hit;
     int active;
+    UINT dots;
     HWND owner;
     void *pages;
     const WindowPosition *place;
@@ -731,15 +732,16 @@ EMBED_INLINE int system_frame_get(const SystemWindowsCtx *args)
     return GetSystemMetricsForDpi(SM_CXFRAME, dots) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dots);
 }
 
-// What the system's frame puts past each edge of the client of the window, at the scale of its monitor. The left and the
-// top are below 0, and the right and the bottom are above it. A window with no decorations has 0 on each edge
+// What the system's frame puts past each edge of the client, at `dots` dots an inch. Those are the dots of the window's
+// monitor where `dots` is 0. The left and the top are below 0, and the right and the bottom are above it. A window with
+// no decorations has 0 on each edge
 EMBED_INLINE RECT system_margins_get(const SystemWindowsCtx *args)
 {
     RECT margins = {0, 0, 0, 0};
     if (args->system_read->decorated)
     {
         (void)AdjustWindowRectExForDpi(&margins, WS_OVERLAPPEDWINDOW, FALSE, 0u,
-                                       GetDpiForWindow(args->system_read->window));
+                                       (args->dots != 0u) ? args->dots : GetDpiForWindow(args->system_read->window));
     }
     return margins;
 }
@@ -1031,6 +1033,27 @@ static LRESULT CALLBACK system_message(HWND window, UINT message, WPARAM pixel_w
             limits->ptMaxTrackSize = limits->ptMaxSize;
         }
         return 0;
+    }
+    case WM_GETDPISCALEDSIZE: {
+        // The size that the window takes on a monitor of other dots an inch, asked before WM_DPICHANGED suggests it.
+        // The system scales the whole window, and its frame does not grow by the same factor. Thus the client scales
+        // alone, and the frame of the new monitor goes outside it
+        RECT outer;
+        if (!system->decorated || IsZoomed(window) || !GetWindowRect(window, &outer))
+        {
+            return DefWindowProcW(window, message, pixel_width, low);
+        }
+        const int dots = (int)GetDpiForWindow(window);
+        const RECT now = EMBED_CALL(system_margins_get, SystemWindowsCtx, .system_read = system);
+        // the message carries the dots of the new monitor, a few hundred
+        const RECT next =
+            EMBED_CALL(system_margins_get, SystemWindowsCtx, .system_read = system, .dots = (UINT)pixel_width);
+        const int width = (outer.right - outer.left) - (now.right - now.left);
+        const int height = (outer.bottom - outer.top) - (now.bottom - now.top);
+        SIZE *const size = (SIZE *)low;
+        size->cx = MulDiv(width, (int)pixel_width, dots) + (next.right - next.left);
+        size->cy = MulDiv(height, (int)pixel_width, dots) + (next.bottom - next.top);
+        return TRUE;
     }
     case WM_DPICHANGED: {
         const RECT *const suggested = (const RECT *)low;
