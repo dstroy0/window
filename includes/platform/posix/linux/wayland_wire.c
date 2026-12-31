@@ -4,6 +4,7 @@
 // this file's own. A program holds one or two at once: the window's, and a short one that reads the outputs
 #if defined(__linux__)
 #include "wayland_wire.h"
+#include "../../../window/text_room.h"
 #include "memoria_operor/memoria_operor.h"
 #include "platform/posix/posix_kernel.h"
 
@@ -281,8 +282,10 @@ void wayland_put_string(WaylandWire *wire, const char *text)
         wayland_put_u32(wire, 0u);
         return;
     }
-    // the length counts the end, and the end is among the bytes
-    const unsigned int length = wayland_length(text, WAYLAND_MESSAGE_MAX - 16u);
+    // The length counts the end, and the end is among the bytes. A text past the room ends after its last whole
+    // character, as a compositor can end the connection over a text that is no UTF-8. The room fits an unsigned int
+    const unsigned int length =
+        (unsigned int)EMBED_CALL(window_text_room.fits, TextRoomCfg, .text = text, .room = WAYLAND_MESSAGE_MAX - 16u);
     const unsigned int padded = (length + 1u + 3u) & ~3u;
     if ((wire->out_used + 4u + padded) > WAYLAND_OUT_BYTES)
     {

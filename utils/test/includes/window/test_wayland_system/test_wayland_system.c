@@ -36,6 +36,8 @@
 #define INPUTS 128u
 #define DESCRIPTORS 32u
 #define COPY_BYTES 300000u
+// the most bytes of a text in one message, without its end
+#define TEXT_ROOM (WAYLAND_MESSAGE_MAX - 16u)
 
 static int s_server = -1;
 static embed_u32 s_batch[8192];
@@ -1465,6 +1467,28 @@ void test_wayland_system_wire(void)
         }
     }
     cli_check(whole == 6000u, "each request has its room");
+
+    // a text past the room of a message ends after its last whole character, of two, three and four bytes
+    static const char *const s_characters[3] = {"\xc3\xa9", "\xe2\x82\xac", "\xf0\x9f\x98\x80"};
+    unsigned int right = 0u;
+    for (unsigned int bytes = 2u; bytes <= 4u; bytes += 1u)
+    {
+        // the character goes past the room by all of its bytes but one, and by one less each time until it ends there
+        for (unsigned int past = 0u; past < bytes; past += 1u)
+        {
+            const unsigned int before = (TEXT_ROOM + past) - bytes;
+            memor.set(&(MemoriaCfg){.dst = s_copy, .val = (unsigned char)'a', .bytes = before});
+            memor.cpy(&(MemoriaCfg){.dst = s_copy + before, .src = s_characters[bytes - 2u], .bytes = bytes + 1u});
+            (void)wayland_request(wire, 6u, bytes);
+            wayland_put_string(wire, s_copy);
+            wayland_request_end(wire);
+            (void)wayland_wire_flush(wire);
+            looked();
+            const unsigned int given = (past == 0u) ? TEXT_ROOM : before;
+            right += (request(6u, bytes, 0u)[0] == (given + 1u)) ? 1u : 0u;
+        }
+    }
+    cli_check(right == 9u, "a long text ends after a whole character");
 
     // an event in two parts, a text with no end, and an array past the event
     WaylandEvent got;

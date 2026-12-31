@@ -121,18 +121,18 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
   }
 #endif
   UnityBegin("utils/test/includes/window/test_wayland_system/test_wayland_system.c");
-  run_test(test_wayland_system_setup, "test_wayland_system_setup", 669);
-  run_test(test_wayland_system_refused, "test_wayland_system_refused", 736);
-  run_test(test_wayland_system_frames, "test_wayland_system_frames", 793);
-  run_test(test_wayland_system_plain, "test_wayland_system_plain", 879);
-  run_test(test_wayland_system_keys, "test_wayland_system_keys", 925);
-  run_test(test_wayland_system_pointer, "test_wayland_system_pointer", 1012);
-  run_test(test_wayland_system_acts, "test_wayland_system_acts", 1106);
-  run_test(test_wayland_system_loop, "test_wayland_system_loop", 1180);
-  run_test(test_wayland_system_copy, "test_wayland_system_copy", 1231);
-  run_test(test_wayland_system_paste, "test_wayland_system_paste", 1323);
-  run_test(test_wayland_system_shared, "test_wayland_system_shared", 1372);
-  run_test(test_wayland_system_wire, "test_wayland_system_wire", 1431);
+  run_test(test_wayland_system_setup, "test_wayland_system_setup", 671);
+  run_test(test_wayland_system_refused, "test_wayland_system_refused", 738);
+  run_test(test_wayland_system_frames, "test_wayland_system_frames", 795);
+  run_test(test_wayland_system_plain, "test_wayland_system_plain", 881);
+  run_test(test_wayland_system_keys, "test_wayland_system_keys", 927);
+  run_test(test_wayland_system_pointer, "test_wayland_system_pointer", 1014);
+  run_test(test_wayland_system_acts, "test_wayland_system_acts", 1108);
+  run_test(test_wayland_system_loop, "test_wayland_system_loop", 1182);
+  run_test(test_wayland_system_copy, "test_wayland_system_copy", 1233);
+  run_test(test_wayland_system_paste, "test_wayland_system_paste", 1325);
+  run_test(test_wayland_system_shared, "test_wayland_system_shared", 1374);
+  run_test(test_wayland_system_wire, "test_wayland_system_wire", 1433);
 
   return UNITY_END();
 }
