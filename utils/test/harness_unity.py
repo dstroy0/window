@@ -74,6 +74,8 @@ SANITIZED_LIMIT_S = 4 * SUITE_LIMIT_S
 UNITY_CASE = re.compile(r"^[ \t]*void[ \t]+(test_\w+)[ \t]*\([ \t]*(?:void)?[ \t]*\)", re.M)
 NEAR_MISS = re.compile(r"^[ \t]*void[ \t]+(\w+)[ \t]*\([ \t]*(?:void)?[ \t]*\)[ \t]*\r?\n[ \t]*\{", re.M)
 NOT_A_CASE = ("setUp", "tearDown", "main", "suiteSetUp", "suiteTearDown")
+# The include of a source, as a suite that has the body of a platform in it names one
+SOURCE_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+"([^"]+\.c)"', re.M)
 # Unity's last line of a run: "3 Tests 0 Failures 0 Ignored"
 RESULT = re.compile(r"^(\d+) Tests (\d+) Failures (\d+) Ignored", re.M)
 
@@ -417,10 +419,21 @@ def suite_keys(root, library):
     return ids, shared.hexdigest(), window
 
 
+def included_sources(root, paths):
+    """The sources that the files at `paths` from `root` include by a path from their own folder, each from `root`."""
+    found = set()
+    for path in paths:
+        with open(os.path.join(root, path), encoding="utf-8", errors="replace") as source:
+            names = SOURCE_INCLUDE.findall(source.read())
+        found.update(os.path.normpath(os.path.join(os.path.dirname(path), name)).replace("\\", "/") for name in names)
+    return sorted(found)
+
+
 def suite_key(root, suite_dir, keys, command):
     """The key of one suite's build. It holds the shared key, the ids of the suite's files, the support file and the
-    runner's options, and the command's words. A suite of the window's also holds its archive's bytes. The generated
-    runner comes from the source, the options and Unity, and those stand for it."""
+    runner's options, and the command's words. It also holds the ids of the sources that the suite includes, which are
+    in no library. A suite of the window's also holds its archive's bytes. The generated runner comes from the source,
+    the options and Unity, and those stand for it."""
     ids, shared, window = keys
     key = hashlib.sha1(shared.encode())
     if window_suite(root, suite_dir):
@@ -428,7 +441,7 @@ def suite_key(root, suite_dir, keys, command):
     folder = os.path.relpath(suite_dir, root).replace("\\", "/") + "/"
     named = [path for path in ids if path.startswith(folder) and not path.endswith("/" + GENERATED_RUNNER)]
     support = support_sources(root) + [os.path.join(support_folder(root), "unity_runner.yml")]
-    for path in sorted(named) + [one.replace("\\", "/") for one in support]:
+    for path in sorted(named) + included_sources(root, sorted(named)) + [one.replace("\\", "/") for one in support]:
         key.update(("%s %s\n" % (path, ids.get(path, ""))).encode("utf-8", "surrogateescape"))
     key.update("\0".join(command).encode("utf-8", "surrogateescape"))
     return key.hexdigest()[:16]
