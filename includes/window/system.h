@@ -60,7 +60,11 @@ unsigned int platform_system_areas(const SystemAreasCfg *args);
 // window that fills it is. It is 0 by 0 where there is no display
 void system_display_max(const SystemWidthCfg *args);
 // A window opened at `place`, titled `title`, its events passed as `events` says with `context`. It has the system's
-// decorations where `decorated` is 1. The answer is the window, or EMBED_NULL with why given
+// decorations where `decorated` is 1. The answer is the window, or EMBED_NULL with why given.
+//
+// The place is that of the client. The system's decorations go outside it, and the client keeps its size. The caption
+// stays in the monitor's area. Thus a window at the top of the area opens lower, and one with no room there for both
+// opens with a smaller client
 System *system_open(const SystemPositionTitleCfg *args);
 // the loop run until the window closes
 void system_run(const SystemCfg *args);
@@ -91,13 +95,15 @@ void system_wake(const SystemCfg *args);
 // refresh to wait for. Then the caller paces itself
 int system_refresh_wait(void);
 // The window minimized, maximized or restored, or asked to close. Also its decorations given or taken off, as
-// ACT_* of thread.h names each act
+// ACT_* of thread.h names each act. The client keeps its size and its place as the decorations go on and off, within
+// the bounds of system_open
 void system_act(const SystemCfg *args);
 // the window's icon given to the system as `title_icon` and `taskbar_icon`, each a raster of the icon's pixels with
 // their own alpha, straight. The system copies them. On Windows they are the title's and the taskbar's icon, and on X11
 // _NET_WM_ICON
 void system_icon(const SystemTitleIconCfg *args);
-// where the window is, in the system's own pixels, and whether it fills its monitor
+// where the client of the window is, in the system's own pixels, and whether the window fills its monitor. A window
+// opened at that place with the same decorations has the same client
 void system_on_position(const SystemPositionCfg *args);
 // the scale that the system draws the window at, 1 at 96 dots an inch
 int platform_system_scale(const SystemPositionCfg *args);

@@ -232,6 +232,12 @@ static void system_frame_put(id window, CGRect frame)
     ((void (*)(id, SEL, CGRect, BOOL))objc_msgSend)(window, system_selector("setFrame:display:"), frame, YES);
 }
 
+// a rectangle that a method makes from another one, as the frame of a window from its content
+static CGRect system_rect_from(id receiver, const char *name, CGRect argument)
+{
+    return ((CGRect (*)(id, SEL, CGRect))SYSTEM_SEND_RECT)(receiver, system_selector(name), argument);
+}
+
 static BOOL system_bool(id receiver, const char *name)
 {
     return ((BOOL (*)(id, SEL))objc_msgSend)(receiver, system_selector(name));
@@ -1606,6 +1612,49 @@ static void system_display_next(const SystemMacCtx *args)
     }
 }
 
+// AppKit's title bar with its close, minimize and zoom buttons put on the window where `down` is 1, else taken off. The
+// content keeps its size and its place, and the title bar goes above it.
+//
+// The title bar stays in the part of the screen that the menu bar leaves: a window at the top of that part moves down.
+// Its content then ends no lower than it did or than the part does. A window that fills its screen gets the change in
+// the frame that it goes back to
+EMBED_INLINE void system_decorate(const SystemMacCtx *args)
+{
+    System *const system = args->system;
+    const CGRect held = system->maximized ? system->restored : system_rect(system->window, "frame");
+    const CGRect content = system_rect_from(system->window, "contentRectForFrameRect:", held);
+    system->decorated = args->down;
+    const unsigned long style =
+        system->decorated
+            ? (SYSTEM_STYLE_TITLED | SYSTEM_STYLE_CLOSABLE | SYSTEM_STYLE_MINIATURIZABLE | SYSTEM_STYLE_RESIZABLE)
+            : (SYSTEM_STYLE_RESIZABLE | SYSTEM_STYLE_MINIATURIZABLE);
+    ((void (*)(id, SEL, unsigned long))objc_msgSend)(system->window, system_selector("setStyleMask:"), style);
+    CGRect frame = system_rect_from(system->window, "frameRectForContentRect:", content);
+    const id screen = system_send(system->window, "screen");
+    if (system->decorated && (screen != EMBED_NULL))
+    {
+        // AppKit counts up from the bottom: the top is the origin and the height together
+        const CGRect area = system_rect(screen, "visibleFrame");
+        const double past = (frame.origin.y + frame.size.height) - (area.origin.y + area.size.height);
+        const double foot = (content.origin.y < area.origin.y) ? content.origin.y : area.origin.y;
+        if (past > 0.0)
+        {
+            frame.origin.y -= past;
+        }
+        if ((past > 0.0) && (frame.origin.y < foot))
+        {
+            frame.size.height -= foot - frame.origin.y;
+            frame.origin.y = foot;
+        }
+    }
+    if (system->maximized)
+    {
+        system->restored = frame;
+        return;
+    }
+    system_frame_put(system->window, frame);
+}
+
 void system_act(const SystemCfg *args)
 {
     System *const system = args->system;
@@ -1662,14 +1711,7 @@ void system_act(const SystemCfg *args)
     }
     else if ((args->act == ACT_DECORATED) || (args->act == ACT_UNDECORATED))
     {
-        // AppKit's title bar with its close, minimize and zoom buttons, or none. The content view then takes the frame
-        // less the title bar, and the window hears of its new size
-        system->decorated = args->act == ACT_DECORATED;
-        const unsigned long style =
-            system->decorated
-                ? (SYSTEM_STYLE_TITLED | SYSTEM_STYLE_CLOSABLE | SYSTEM_STYLE_MINIATURIZABLE | SYSTEM_STYLE_RESIZABLE)
-                : (SYSTEM_STYLE_RESIZABLE | SYSTEM_STYLE_MINIATURIZABLE);
-        ((void (*)(id, SEL, unsigned long))objc_msgSend)(system->window, system_selector("setStyleMask:"), style);
+        EMBED_CALL(system_decorate, SystemMacCtx, .system = system, .down = args->act == ACT_DECORATED);
         EMBED_CALL(system_border_set, SystemMacCtx, .system = system);
         (void)system_send(system->window, "invalidateShadow");
     }
@@ -1683,9 +1725,11 @@ void system_act(const SystemCfg *args)
 void system_on_position(const SystemPositionCfg *args)
 {
     const id pool = system_pool_open();
-    // a window that fills its screen keeps the frame that it goes back to
-    const CGRect frame =
+    // A window that fills its screen keeps the frame that it goes back to. The place is that of the content, and
+    // AppKit's title bar is outside it
+    const CGRect held =
         args->system_read->maximized ? args->system_read->restored : system_rect(args->system_read->window, "frame");
+    const CGRect frame = system_rect_from(args->system_read->window, "contentRectForFrameRect:", held);
     const double scale = system_main_scale();
     // a place and sides in pixels are far inside what an int counts
     args->position_out->x = (int)(frame.origin.x * scale);

@@ -102,8 +102,10 @@ struct System
     // whether the window reads the raw input of the mouse, and whether the window locks the pointer in its middle
     int raw;
     int locked;
-    // whether the compositor keeps the window out of sight until the window's first frame shows in it
+    // whether the compositor keeps the window out of sight until the window's first frame shows in it. Then the tick of
+    // the system that ends the wait for that frame
     int cloaked;
+    unsigned long long cloak_end;
     // 1 where the system draws the window's caption, controls and frame, View's System Title Bar. The client is then
     // the system's own client, and the system answers the hits off it
     int decorated;
@@ -116,6 +118,11 @@ struct System
 #define WHEEL_ROWS 3
 // the windows that are at once: the main one, Preferences' and the dialog's
 #define SYSTEM_WINDOWS 3u
+// The most milliseconds that a window waits out of sight for its first frame, and the timer that ends the wait. Then
+// the color of a window that has no frame yet
+#define SYSTEM_CLOAK_MS 2000u
+#define SYSTEM_CLOAK_TIMER 1u
+#define SYSTEM_GROUND RGB(0x13, 0x13, 0x31)
 
 static System s_systems[SYSTEM_WINDOWS];
 
@@ -724,6 +731,19 @@ EMBED_INLINE int system_frame_get(const SystemWindowsCtx *args)
     return GetSystemMetricsForDpi(SM_CXFRAME, dots) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dots);
 }
 
+// What the system's frame puts past each edge of the client of the window, at the scale of its monitor. The left and the
+// top are below 0, and the right and the bottom are above it. A window with no decorations has 0 on each edge
+EMBED_INLINE RECT system_margins_get(const SystemWindowsCtx *args)
+{
+    RECT margins = {0, 0, 0, 0};
+    if (args->system_read->decorated)
+    {
+        (void)AdjustWindowRectExForDpi(&margins, WS_OVERLAPPEDWINDOW, FALSE, 0u,
+                                       GetDpiForWindow(args->system_read->window));
+    }
+    return margins;
+}
+
 // The raster displayed blitted into `context`: its `rows` rows from the row `from`, and in them its `columns` columns
 // from the column `left`. The bitmap holds those rows alone. A `columns` of 0 blits the whole width
 EMBED_INLINE void system_blit(const SystemWindowsCtx *args)
@@ -848,6 +868,30 @@ EMBED_INLINE void system_raw_read(const SystemWindowsCtx *args)
                    .type = INPUT_RELATIVE, .x = (int)input.data.mouse.lLastX, .y = (int)input.data.mouse.lLastY});
 }
 
+// the window put in sight, after its first frame shows in it or at the end of the wait for that frame
+static void system_uncloaked(System *system)
+{
+    if (system->cloaked)
+    {
+        const BOOL cloak = FALSE;
+        KillTimer(system->window, SYSTEM_CLOAK_TIMER);
+        DwmSetWindowAttribute(system->window, DWMWA_CLOAK, &cloak, EMBED_SIZEOF(cloak));
+        system->cloaked = 0;
+    }
+}
+
+// The end of the wait for a first frame that did not come. The window gets the color of the ground, and then comes in
+// sight. A program that runs thus always shows its window
+static void system_cloak_ended(System *system)
+{
+    if (system->cloaked)
+    {
+        InvalidateRect(system->window, EMBED_NULL, FALSE);
+        UpdateWindow(system->window);
+        system_uncloaked(system);
+    }
+}
+
 static LRESULT CALLBACK system_message(HWND window, UINT message, WPARAM pixel_width, LPARAM low)
 {
     System *const system = (System *)GetWindowLongPtrW(window, GWLP_USERDATA);
@@ -970,6 +1014,10 @@ static LRESULT CALLBACK system_message(HWND window, UINT message, WPARAM pixel_w
         const int owned = (system != EMBED_NULL) && system->owner;
         limits->ptMinTrackSize.x = owned ? (LONG)system->min_width : (LONG)((POSITION_MIN_WIDTH * scale) / 100);
         limits->ptMinTrackSize.y = owned ? (LONG)system->min_height : (LONG)((POSITION_MIN_HEIGHT * scale) / 100);
+        // the least size is that of the client, and the system's frame goes outside it
+        const RECT margins = EMBED_CALL(system_margins_get, SystemWindowsCtx, .system_read = system);
+        limits->ptMinTrackSize.x += margins.right - margins.left;
+        limits->ptMinTrackSize.y += margins.bottom - margins.top;
         // maximized it fills the part of its monitor the taskbar leaves, its frame past those edges
         MONITORINFO info;
         info.cbSize = EMBED_SIZEOF(info);
@@ -997,9 +1045,14 @@ static LRESULT CALLBACK system_message(HWND window, UINT message, WPARAM pixel_w
     case WM_PAINT: {
         PAINTSTRUCT paint;
         HDC context = BeginPaint(window, &paint);
-        if ((system->displayed.pixels != EMBED_NULL) &&
-            !EMBED_CALL(system_flip, SystemWindowsCtx, .system = system, .raster = &system->displayed,
-                        .part = (Rect){0, 0, (int)system->displayed.width, (int)system->displayed.height}))
+        if (system->displayed.pixels == EMBED_NULL)
+        {
+            // a window that has no frame yet shows its ground
+            SetDCBrushColor(context, SYSTEM_GROUND);
+            FillRect(context, &paint.rcPaint, (HBRUSH)GetStockObject(DC_BRUSH));
+        }
+        else if (!EMBED_CALL(system_flip, SystemWindowsCtx, .system = system, .raster = &system->displayed,
+                             .part = (Rect){0, 0, (int)system->displayed.width, (int)system->displayed.height}))
         {
             EMBED_CALL(system_blit, SystemWindowsCtx, .system = system, .context = context, .from = 0u,
                        .rows = system->displayed.height);
@@ -1163,6 +1216,11 @@ static LRESULT CALLBACK system_message(HWND window, UINT message, WPARAM pixel_w
         EMBED_CALL(windows_pads_changed, WindowsPadsCfg, .change = pixel_width, .device = (HANDLE)low);
         return 0;
     case WM_TIMER:
+        if (pixel_width == SYSTEM_CLOAK_TIMER)
+        {
+            system_cloak_ended(system);
+            return 0;
+        }
         if (pixel_width != WINDOWS_PADS_TIMER)
         {
             return DefWindowProcW(window, message, pixel_width, low);
@@ -1226,6 +1284,11 @@ static LRESULT CALLBACK system_message(HWND window, UINT message, WPARAM pixel_w
     case WAKE_MESSAGE:
         // the word goes back first, and thus a wake that comes while this one runs goes into the queue
         EMBED_CALL(embed_atomic_word_table.store, EmbedAtomicWordStoreCfg, .word = &system->wake_posted, .value = 0u);
+        // The system gives a timer only while no posted message waits. A window whose wakes do not end reads the tick
+        if (system->cloaked && (GetTickCount64() >= system->cloak_end))
+        {
+            system_cloak_ended(system);
+        }
         system->events->woken(system->context);
         return 0;
     case WM_CLOSE:
@@ -1378,21 +1441,15 @@ static System *system_window_init(const SystemWindowsCtx *args)
     const DWM_WINDOW_CORNER_PREFERENCE corners = DWMWCP_ROUND;
     DwmSetWindowAttribute(system->window, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, EMBED_SIZEOF(corners));
     // The window has no pixels of its own until its first frame, and the system fills such a window with white. The
-    // compositor keeps the window out of sight until that frame shows
+    // compositor keeps the window out of sight until that frame shows, and at max for SYSTEM_CLOAK_MS
     const BOOL cloak = TRUE;
     system->cloaked = SUCCEEDED(DwmSetWindowAttribute(system->window, DWMWA_CLOAK, &cloak, EMBED_SIZEOF(cloak)));
-    return system;
-}
-
-// the window put in sight after its first frame shows in it
-static void system_uncloaked(System *system)
-{
+    system->cloak_end = GetTickCount64() + SYSTEM_CLOAK_MS;
     if (system->cloaked)
     {
-        const BOOL cloak = FALSE;
-        DwmSetWindowAttribute(system->window, DWMWA_CLOAK, &cloak, EMBED_SIZEOF(cloak));
-        system->cloaked = 0;
+        SetTimer(system->window, SYSTEM_CLOAK_TIMER, SYSTEM_CLOAK_MS, EMBED_NULL);
     }
+    return system;
 }
 
 System *system_open(const SystemPositionTitleCfg *args)
@@ -1751,6 +1808,83 @@ static void system_display_next(const SystemWindowsCtx *args)
     SetWindowPlacement(args->window, &placement);
 }
 
+// The system's decorations put on the window where `active` is 1, else taken off. The style of an overlapped window
+// gives the caption and the frame, and the style of a popup takes them off. The client keeps its size and its place,
+// and the frame goes outside it.
+//
+// The caption stays in the monitor's work area: a window at the top of the area moves down. Its client then ends no
+// lower than it did or than the area does, and gets smaller only for that. The window keeps its state. A maximized or a
+// minimized window gets the change in the place that it goes back to
+EMBED_INLINE void system_decorate(const SystemWindowsCtx *args)
+{
+    System *const system = args->system;
+    const HWND window = system->window;
+    const RECT before = EMBED_CALL(system_margins_get, SystemWindowsCtx, .system_read = system);
+    system->decorated = args->active;
+    const RECT margins = EMBED_CALL(system_margins_get, SystemWindowsCtx, .system_read = system);
+    const LONG_PTR kept = GetWindowLongPtrW(window, GWL_STYLE) & (LONG_PTR)(WS_VISIBLE | WS_MAXIMIZE | WS_MINIMIZE);
+    const LONG_PTR style = system->decorated
+                               ? (LONG_PTR)WS_OVERLAPPEDWINDOW
+                               : (LONG_PTR)(WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU);
+    SetWindowLongPtrW(window, GWL_STYLE, style | kept);
+
+    WINDOWPLACEMENT placement;
+    placement.length = EMBED_SIZEOF(placement);
+    const int minimized = IsIconic(window) != 0;
+    const int apart = minimized || (IsZoomed(window) != 0);
+    RECT place;
+    POINT shift = {0, 0};
+    if (apart)
+    {
+        SetWindowPos(window, EMBED_NULL, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        MONITORINFO first;
+        first.cbSize = EMBED_SIZEOF(first);
+        const POINT origin = {0, 0};
+        if (!GetWindowPlacement(window, &placement) ||
+            !GetMonitorInfoW(MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY), &first))
+        {
+            return;
+        }
+        // The normal place is in workspace coordinates, which count from the work area of the main monitor
+        place = placement.rcNormalPosition;
+        shift.x = first.rcWork.left - first.rcMonitor.left;
+        shift.y = first.rcWork.top - first.rcMonitor.top;
+        OffsetRect(&place, shift.x, shift.y);
+    }
+    else if (!GetWindowRect(window, &place))
+    {
+        return;
+    }
+
+    const RECT client = {place.left - before.left, place.top - before.top, place.right - before.right,
+                         place.bottom - before.bottom};
+    RECT outer = {client.left + margins.left, client.top + margins.top, client.right + margins.right,
+                  client.bottom + margins.bottom};
+    MONITORINFO info;
+    info.cbSize = EMBED_SIZEOF(info);
+    if (system->decorated && GetMonitorInfoW(MonitorFromRect(&client, MONITOR_DEFAULTTONEAREST), &info) &&
+        (outer.top < info.rcWork.top))
+    {
+        const LONG foot = ((client.bottom > info.rcWork.bottom) ? client.bottom : info.rcWork.bottom) + margins.bottom;
+        OffsetRect(&outer, 0, info.rcWork.top - outer.top);
+        outer.bottom = (outer.bottom > foot) ? foot : outer.bottom;
+    }
+
+    if (apart)
+    {
+        OffsetRect(&outer, -shift.x, -shift.y);
+        placement.rcNormalPosition = outer;
+        placement.showCmd = minimized ? SW_SHOWMINNOACTIVE : SW_SHOWMAXIMIZED;
+        SetWindowPlacement(window, &placement);
+        return;
+    }
+    // The least size of a drag is no bound here: a program can open its window smaller. The system asks for that size
+    // in the message that SWP_NOSENDCHANGING leaves out
+    SetWindowPos(window, EMBED_NULL, outer.left, outer.top, outer.right - outer.left, outer.bottom - outer.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_FRAMECHANGED);
+}
+
 void system_act(const SystemCfg *args)
 {
     if (args->act == ACT_DISPLAY_NEXT)
@@ -1785,19 +1919,7 @@ void system_act(const SystemCfg *args)
     }
     else if ((args->act == ACT_DECORATED) || (args->act == ACT_UNDECORATED))
     {
-        // The style of an overlapped window gives the caption and the frame, and the popup's style takes them off. The
-        // window keeps its state: on the screen, over its whole monitor, or off the screen. The frame's change then
-        // sizes the client again
-        args->system->decorated = args->act == ACT_DECORATED;
-        const LONG_PTR kept =
-            GetWindowLongPtrW(args->system->window, GWL_STYLE) & (LONG_PTR)(WS_VISIBLE | WS_MAXIMIZE | WS_MINIMIZE);
-        const LONG_PTR style =
-            args->system->decorated
-                ? (LONG_PTR)WS_OVERLAPPEDWINDOW
-                : (LONG_PTR)(WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU);
-        SetWindowLongPtrW(args->system->window, GWL_STYLE, style | kept);
-        SetWindowPos(args->system->window, EMBED_NULL, 0, 0, 0, 0,
-                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        EMBED_CALL(system_decorate, SystemWindowsCtx, .system = args->system, .active = args->act == ACT_DECORATED);
     }
     else
     {
@@ -1810,12 +1932,16 @@ void system_on_position(const SystemPositionCfg *args)
     WINDOWPLACEMENT placement;
     placement.length = EMBED_SIZEOF(placement);
     GetWindowPlacement(args->system_read->window, &placement);
+    // the place is that of the client, and the system's frame is outside it
+    const RECT margins = EMBED_CALL(system_margins_get, SystemWindowsCtx, .system_read = args->system_read);
     const RECT *const rect = &placement.rcNormalPosition;
-    args->position_out->x = rect->left;
-    args->position_out->y = rect->top;
-    // a window's sides are not negative
-    args->position_out->width = (unsigned int)(rect->right - rect->left);
-    args->position_out->height = (unsigned int)(rect->bottom - rect->top);
+    const LONG left = rect->left - margins.left;
+    const LONG top = rect->top - margins.top;
+    args->position_out->x = left;
+    args->position_out->y = top;
+    // a client's sides are not negative
+    args->position_out->width = (unsigned int)((rect->right - margins.right) - left);
+    args->position_out->height = (unsigned int)((rect->bottom - margins.bottom) - top);
     args->position_out->maximized = (placement.showCmd == SW_SHOWMAXIMIZED) ? 1 : 0;
 }
 
