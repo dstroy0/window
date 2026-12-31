@@ -122,7 +122,8 @@ static double lattice_at_least_one(double value)
 // the spacing of the points, which positions eight times the points of the docs site's lattice in the same capacity
 static double lattice_step(void)
 {
-    return 22.0 / __builtin_sqrt(3.0) / __builtin_sqrt(8.0);
+    // 22 over the root of 24, one last bit below the nearest double. This value retains the pixels of the lattice
+    return 4.490731195102493;
 }
 
 // a share from -1 to 1 of a circle's radius as the signed byte that retains it

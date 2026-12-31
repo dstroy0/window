@@ -225,7 +225,7 @@ EMBED_INLINE double pointer_figure_distance(const PointerCtx *args)
     {
         const double across = args->x - figure->point[0][0];
         const double down = args->y - figure->point[0][1];
-        return __builtin_sqrt((across * across) + (down * down)) - figure->corner;
+        return arith_root((across * across) + (down * down)) - figure->corner;
     }
     double nearest = 1.0e9;
     int inside = 0;
@@ -251,7 +251,7 @@ EMBED_INLINE double pointer_figure_distance(const PointerCtx *args)
             inside = !inside;
         }
     }
-    const double distance = __builtin_sqrt(nearest);
+    const double distance = arith_root(nearest);
     return (inside ? -distance : distance) - figure->corner;
 }
 
@@ -383,7 +383,7 @@ EMBED_INLINE void pointer_sprite_bake(const PointerCtx *args)
                 const double toward_y =
                     EMBED_CALL(pointer_sprite_distance, PointerCtx, .sprite = sprite, .x = x, .y = y + half) -
                     EMBED_CALL(pointer_sprite_distance, PointerCtx, .sprite = sprite, .x = x, .y = y - half);
-                const double length = __builtin_sqrt((toward_x * toward_x) + (toward_y * toward_y));
+                const double length = arith_root((toward_x * toward_x) + (toward_y * toward_y));
                 double facing = (length > 0.0) ? (-(toward_x + toward_y) * 0.70710678118654752 / length) : 0.0;
                 facing = (facing < 0.0) ? 0.0 : facing;
                 double band = 1.0 - (__builtin_fabs(depth - (POINTER_GLINT_AT * scale)) / (POINTER_GLINT_HALF * scale));
