@@ -358,9 +358,11 @@ void compositor_sprite_draw(const CompositorDrawCfg *args)
                          : nearest ? sprite_at(command, image, (embed_i32)across, (embed_i32)down)
                                    : sprite_blended(command, image, across, down);
         }
-        embed_u32 *const target = args->target + ((embed_u64)(embed_u32)(row - args->rect.y) * args->stride) +
-                                  (embed_u32)(left - args->rect.x);
-        EMBED_CALL(compositor_blend_row, CompositorBlendCfg, .target = target, .source = texels, .count = count,
-                   .light = command->color, .dark = command->dark, .mode = command->mode);
+        const CompositorPlace place = compositor_place(args, left, row);
+        compositor_place_row(&place, &(CompositorBlendCfg){.source = texels,
+                                                           .count = count,
+                                                           .light = command->color,
+                                                           .dark = command->dark,
+                                                           .mode = command->mode});
     }
 }

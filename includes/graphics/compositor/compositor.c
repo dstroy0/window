@@ -30,6 +30,7 @@ typedef struct
     embed_u64 *bits;
     const CompositorGlyph *glyphs;
     embed_u32 *target;
+    embed_u64 *deep;
     embed_u32 stride;
     embed_u32 color;
     embed_u32 count;
@@ -97,6 +98,9 @@ EMBED_INLINE embed_u64 compositor_lane_bytes(const CompositorLimitsCfg *limits)
            COMPOSITOR_ALIGNED(COMPOSITOR_KEPT_LAMPS * EMBED_SIZEOF(embed_u64));
 }
 
+// the bytes of the deep pixels of a lane: those of a tile, and those of one kept layer of it
+#define COMPOSITOR_DEEP_BYTES (2ULL * COMPOSITOR_TILE_PIXELS * EMBED_SIZEOF(embed_u64))
+
 // The bytes of the lanes, and of the light that the lamps keep. That light is the places of the lamps on each tile of
 // each layer, the records of the light tiles and their floats. A compositor that is not lit has neither
 EMBED_INLINE embed_u64 compositor_lamp_work_bytes(const CompositorCtx *args)
@@ -135,7 +139,8 @@ embed_u64 compositor_bytes(const CompositorLimitsCfg *args)
            COMPOSITOR_ALIGNED((embed_u64)args->tiles_max * COMPOSITOR_TILE_PIXELS * EMBED_SIZEOF(embed_u32)) +
            COMPOSITOR_ALIGNED((embed_u64)args->tiles_max * EMBED_SIZEOF(embed_u16)) + atlas +
            (compositor_surfaces(args) * EMBED_CALL(compositor_surface_bytes, CompositorCtx, .limits = args)) +
-           compositor_made_bytes(args) + EMBED_CALL(compositor_lamp_work_bytes, CompositorCtx, .limits = args);
+           compositor_made_bytes(args) + (compositor_lanes(args) * COMPOSITOR_DEEP_BYTES) +
+           EMBED_CALL(compositor_lamp_work_bytes, CompositorCtx, .limits = args);
 }
 
 // The work of the lane `lane` laid at `place`, whose first byte is on a cache line. The answer is the first byte past
@@ -220,6 +225,12 @@ int compositor_init(const CompositorInitCfg *args)
     compositor->made_cell = (embed_u32 *)(void *)place;
     place += compositor_made_bytes(limits);
     compositor->lanes = compositor_lanes(limits);
+    for (embed_u32 at = 0u; at < compositor->lanes; at += 1u)
+    {
+        compositor->lane[at].deep = (embed_u64 *)(void *)place;
+        compositor->lane[at].deep_layer = compositor->lane[at].deep + COMPOSITOR_TILE_PIXELS;
+        place += COMPOSITOR_DEEP_BYTES;
+    }
     for (embed_u32 at = 0u; (at < compositor->lanes) && (limits->lit != 0u); at += 1u)
     {
         place = compositor_lane_laid(limits, &compositor->lane[at], place);
@@ -1045,6 +1056,28 @@ EMBED_INLINE void compositor_over_color(const CompositorCtx *args)
     }
 }
 
+// `color` put over `count` pixels of the target from its place `at` on, in deep pixels where the target has them
+EMBED_INLINE void compositor_color_put(const CompositorCtx *args, embed_u64 at, embed_u32 color, embed_u32 count)
+{
+    if (args->deep != EMBED_NULL)
+    {
+        compositor_deep_color(args->deep + at, color, count);
+        return;
+    }
+    EMBED_CALL(compositor_over_color, CompositorCtx, .target = args->target + at, .color = color, .count = count);
+}
+
+// `color` put over the pixel of the target at its place `at`
+EMBED_INLINE void compositor_pixel_put(const CompositorCtx *args, embed_u64 at, embed_u32 color)
+{
+    if (args->deep != EMBED_NULL)
+    {
+        args->deep[at] = compositor_deep_over_one(args->deep[at], color);
+        return;
+    }
+    args->target[at] = compositor_over_one(args->target[at], color);
+}
+
 // the share of 256 of the pixel `pixel` that the span `from` to `to` in 16.16 covers
 EMBED_INLINE embed_u32 compositor_share(embed_i32 pixel, embed_i32 from, embed_i32 to)
 {
@@ -1076,16 +1109,15 @@ EMBED_INLINE void compositor_fill_draw(const CompositorCtx *args)
             continue;
         }
         // the row lies inside the target: its place is not negative
-        embed_u32 *const line = args->target + ((embed_u64)(embed_u32)(row - args->rect.y) * args->stride);
+        const embed_u64 line = (embed_u64)(embed_u32)(row - args->rect.y) * args->stride;
         const embed_i32 inner_left = (full_left > args->left) ? full_left : args->left;
         const embed_i32 inner_right = (full_right < args->right) ? full_right : args->right;
         for (embed_i32 column = args->left; column <= args->right; column += 1)
         {
             if ((column >= inner_left) && (column <= inner_right))
             {
-                EMBED_CALL(compositor_over_color, CompositorCtx, .target = line + (embed_u32)(column - args->rect.x),
-                           .color = compositor_covered(command->color, down),
-                           .count = (embed_u32)(inner_right - column + 1));
+                compositor_color_put(args, line + (embed_u32)(column - args->rect.x),
+                                     compositor_covered(command->color, down), (embed_u32)(inner_right - column + 1));
                 column = inner_right;
                 continue;
             }
@@ -1093,8 +1125,8 @@ EMBED_INLINE void compositor_fill_draw(const CompositorCtx *args)
             const embed_u32 cover = (across * down) >> 8u;
             if (cover != 0u)
             {
-                line[column - args->rect.x] =
-                    compositor_over_one(line[column - args->rect.x], compositor_covered(command->color, cover));
+                compositor_pixel_put(args, line + (embed_u32)(column - args->rect.x),
+                                     compositor_covered(command->color, cover));
             }
         }
     }
@@ -1115,12 +1147,19 @@ EMBED_INLINE void compositor_image_draw(const CompositorCtx *args)
     for (embed_i32 row = args->top; row <= args->bottom; row += 1)
     {
         // the rows and columns drawn lie inside both the image and the target: no place here is negative
-        embed_u32 *const line = args->target + ((embed_u64)(embed_u32)(row - args->rect.y) * args->stride);
+        const embed_u64 at =
+            ((embed_u64)(embed_u32)(row - args->rect.y) * args->stride) + (embed_u32)(args->left - args->rect.x);
         const embed_u32 *const source =
             image->pixels + ((embed_u64)(embed_u32)(row - image_y) * image->width) + (embed_u32)(args->left - image_x);
-        compositor_over(&(CompositorOverCfg){.target = line + (embed_u32)(args->left - args->rect.x),
-                                             .source = source,
-                                             .count = (embed_u32)(args->right - args->left + 1)});
+        const embed_u32 count = (embed_u32)(args->right - args->left + 1);
+        if (args->deep != EMBED_NULL)
+        {
+            EMBED_CALL(compositor_deep_row, CompositorDeepCfg, .deep = args->deep + at, .source = source,
+                       .count = count, .light = COMPOSITOR_LIGHT_NONE, .dark = COMPOSITOR_DARK_NONE,
+                       .mode = COMPOSITOR_NORMAL);
+            continue;
+        }
+        compositor_over(&(CompositorOverCfg){.target = args->target + at, .source = source, .count = count});
     }
 }
 
@@ -1145,10 +1184,12 @@ EMBED_INLINE void compositor_run_draw(const CompositorCtx *args)
     for (embed_i32 row = args->top; row <= args->bottom; row += 4)
     {
         // the rows and columns read lie inside the target: no place here is negative
-        const embed_u32 *const line = args->target + ((embed_u64)(embed_u32)(row - args->rect.y) * args->stride);
+        const embed_u64 line = (embed_u64)(embed_u32)(row - args->rect.y) * args->stride;
         for (embed_i32 column = args->left; column <= args->right; column += 4)
         {
-            ground += compositor_brightness(line[column - args->rect.x]);
+            const embed_u64 at = line + (embed_u32)(column - args->rect.x);
+            ground += compositor_brightness((args->deep != EMBED_NULL) ? compositor_deep_rounded(args->deep[at])
+                                                                       : args->target[at]);
             samples += 1u;
         }
     }
@@ -1179,7 +1220,7 @@ EMBED_INLINE void compositor_run_draw(const CompositorCtx *args)
         for (embed_i32 row = from_y; row <= to_y; row += 1)
         {
             // the rows and columns drawn lie inside both the glyph's box and the target: no place here is negative
-            embed_u32 *const line = args->target + ((embed_u64)(embed_u32)(row - args->rect.y) * args->stride);
+            const embed_u64 line = (embed_u64)(embed_u32)(row - args->rect.y) * args->stride;
             const unsigned char *const cover =
                 page + ((embed_u64)(entry->y + (embed_u32)(row - y)) * side) + entry->x + (embed_u32)(from_x - x);
             for (embed_i32 column = from_x; column <= to_x; column += 1)
@@ -1187,8 +1228,8 @@ EMBED_INLINE void compositor_run_draw(const CompositorCtx *args)
                 const embed_u32 lifted = lift[cover[column - from_x]];
                 if (lifted != 0u)
                 {
-                    embed_u32 *const pixel = &line[column - args->rect.x];
-                    *pixel = compositor_over_one(*pixel, compositor_covered(command->color, lifted + (lifted >> 7u)));
+                    compositor_pixel_put(args, line + (embed_u32)(column - args->rect.x),
+                                         compositor_covered(command->color, lifted + (lifted >> 7u)));
                 }
             }
         }
@@ -1240,86 +1281,118 @@ int compositor_part_draw(const CompositorPartCfg *args)
     const embed_i32 bottom = part.y + part.height - 1;
     if (command->type == COMPOSITOR_FILL)
     {
-        EMBED_CALL(compositor_fill_draw, CompositorCtx, .command = command, .target = args->target,
+        EMBED_CALL(compositor_fill_draw, CompositorCtx, .command = command, .target = args->target, .deep = args->deep,
                    .stride = args->stride, .rect = args->rect, .left = left, .top = top, .right = right,
                    .bottom = bottom);
     }
     else if (command->type == COMPOSITOR_IMAGE)
     {
         EMBED_CALL(compositor_image_draw, CompositorCtx, .compositor = args->compositor, .command = command,
-                   .target = args->target, .stride = args->stride, .rect = args->rect, .left = left, .top = top,
-                   .right = right, .bottom = bottom);
+                   .target = args->target, .deep = args->deep, .stride = args->stride, .rect = args->rect, .left = left,
+                   .top = top, .right = right, .bottom = bottom);
     }
     else if (command->type == COMPOSITOR_GLYPH_RUN)
     {
         EMBED_CALL(compositor_run_draw, CompositorCtx, .compositor = args->compositor,
                    .glyphs = args->layer_read->glyphs_shown + command->image, .command = command,
-                   .target = args->target, .stride = args->stride, .rect = args->rect, .left = left, .top = top,
-                   .right = right, .bottom = bottom);
+                   .target = args->target, .deep = args->deep, .stride = args->stride, .rect = args->rect, .left = left,
+                   .top = top, .right = right, .bottom = bottom);
     }
     else if (command->type == COMPOSITOR_REGION)
     {
         EMBED_CALL(compositor_region_draw, CompositorDrawCfg, .compositor_read = args->compositor,
-                   .surface_read = args->surface_read, .command = command, .target = args->target,
+                   .surface_read = args->surface_read, .command = command, .target = args->target, .deep = args->deep,
                    .stride = args->stride, .rect = args->rect, .left = left, .top = top, .right = right,
                    .bottom = bottom, .lamps = args->lamps);
     }
     else if (command->type == COMPOSITOR_CAPSULE)
     {
         EMBED_CALL(compositor_capsule_draw, CompositorDrawCfg, .command = command, .target = args->target,
-                   .stride = args->stride, .rect = args->rect, .left = left, .top = top, .right = right,
-                   .bottom = bottom);
+                   .deep = args->deep, .stride = args->stride, .rect = args->rect, .left = left, .top = top,
+                   .right = right, .bottom = bottom);
     }
     else if (command->type == COMPOSITOR_SPRITE)
     {
         EMBED_CALL(compositor_sprite_draw, CompositorDrawCfg, .compositor_read = args->compositor, .command = command,
-                   .target = args->target, .stride = args->stride, .rect = args->rect, .left = left, .top = top,
-                   .right = right, .bottom = bottom);
+                   .target = args->target, .deep = args->deep, .stride = args->stride, .rect = args->rect, .left = left,
+                   .top = top, .right = right, .bottom = bottom);
     }
     return 1;
 }
 
-// The layer's commands that cover the tile `rect` drawn into the target in their order, each cut to the tile. The
-// target's top left is the tile's, `stride` pixels a row
+// The place past the last command of the layer that hides all below it on the tile `rect`, or 0 where no command does.
+// It is a fill with an alpha of 255 that covers each pixel of the tile whole
+static embed_u32 compositor_layer_hidden(const CompositorLayer *layer, const CompositorRect *rect)
+{
+    const embed_i64 left = (embed_i64)rect->x * 65536LL;
+    const embed_i64 top = (embed_i64)rect->y * 65536LL;
+    const embed_i64 right = left + ((embed_i64)rect->width * 65536LL);
+    const embed_i64 bottom = top + ((embed_i64)rect->height * 65536LL);
+    for (embed_u32 past = layer->shown_count; past > 0u; past -= 1u)
+    {
+        const CompositorCommand *const command = &layer->shown[past - 1u];
+        if ((command->type == COMPOSITOR_FILL) && ((command->color >> 24u) == 255u) && (command->x <= left) &&
+            (command->y <= top) && (((embed_i64)command->x + command->width) >= right) &&
+            (((embed_i64)command->y + command->height) >= bottom))
+        {
+            return past;
+        }
+    }
+    return 0u;
+}
+
+// The layer's commands that cover the tile `rect` drawn into the deep pixels in their order, each cut to the tile. The
+// top left of the deep pixels is that of the tile, a tile's side a row. The draw starts at the last command that hides
+// all below it
 EMBED_INLINE void compositor_layer_draw(const CompositorCtx *args)
 {
     const CompositorLayer *const layer = args->layer;
-    for (embed_u32 at = 0u; at < layer->shown_count; at += 1u)
+    const embed_u32 hidden = compositor_layer_hidden(layer, &args->rect);
+    for (embed_u32 at = (hidden != 0u) ? (hidden - 1u) : 0u; at < layer->shown_count; at += 1u)
     {
         EMBED_CALL(compositor_part_draw, CompositorPartCfg, .compositor = args->compositor,
                    .surface_read = args->surface_read, .layer_read = layer, .command = &layer->shown[at],
-                   .target = args->target, .stride = args->stride, .rect = args->rect);
+                   .deep = args->deep, .stride = COMPOSITOR_TILE, .rect = args->rect);
     }
 }
 
 // The tile `cell` of the kept layer. Where the layer marked the tile, the code draws its pool tile again from the
-// commands of the layer. It then puts them over the tile of the raster.
-// A layer with no tile left in the pool draws its commands straight into the raster, which gives the same pixels
+// commands of the layer. The layer sums in deep pixels, and it rounds to the bytes of the pool tile once. The code then
+// puts them over the tile. A layer with no tile left in the pool rounds in the same way, row by row, and thus it gives
+// the same pixels
 EMBED_INLINE void compositor_retained_compose(const CompositorCtx *args)
 {
     Compositor *const compositor = args->compositor;
     CompositorLayer *const layer = args->layer;
     const embed_u16 slot = layer->slots[args->cell];
-    if (slot == COMPOSITOR_NONE)
+    const int pooled = slot != COMPOSITOR_NONE;
+    embed_u32 *const tile = pooled ? (compositor->pool + ((embed_u64)slot * COMPOSITOR_TILE_PIXELS)) : EMBED_NULL;
+    const int drawn = !pooled || (((layer->dirty[args->cell >> 6u] >> (args->cell & 63u)) & 1u) != 0u);
+    embed_u64 *const summed = args->lane->deep_layer;
+    if (drawn)
     {
+        EMBED_CALL(memor.set, MemoriaCfg, .dst = summed, .val = 0,
+                   .bytes = COMPOSITOR_TILE_PIXELS * EMBED_SIZEOF(embed_u64));
         EMBED_CALL(compositor_layer_draw, CompositorCtx, .compositor = compositor, .surface_read = args->surface_read,
-                   .layer = layer, .target = args->target, .stride = args->stride, .rect = args->rect);
-        return;
+                   .layer = layer, .deep = summed, .rect = args->rect);
     }
-    embed_u32 *const tile = compositor->pool + ((embed_u64)slot * COMPOSITOR_TILE_PIXELS);
-    if ((layer->dirty[args->cell >> 6u] >> (args->cell & 63u)) & 1u)
+    if (drawn && pooled)
     {
-        EMBED_CALL(memor.set, MemoriaCfg, .dst = tile, .val = 0,
-                   .bytes = COMPOSITOR_TILE_PIXELS * EMBED_SIZEOF(embed_u32));
-        EMBED_CALL(compositor_layer_draw, CompositorCtx, .compositor = compositor, .surface_read = args->surface_read,
-                   .layer = layer, .target = tile, .stride = COMPOSITOR_TILE, .rect = args->rect);
+        compositor_deep_row_rounded(summed, tile, COMPOSITOR_TILE_PIXELS);
     }
-    // the tile's rows lie inside the raster's: its height is not negative
+    embed_u32 rounded[COMPOSITOR_TILE];
+    // a tile has a width and a height, and neither is negative
+    const embed_u32 width = (embed_u32)args->rect.width;
     for (embed_u32 row = 0u; row < (embed_u32)args->rect.height; row += 1u)
     {
-        compositor_over(&(CompositorOverCfg){.target = args->target + ((embed_u64)row * args->stride),
-                                             .source = tile + ((embed_u64)row * COMPOSITOR_TILE),
-                                             .count = (embed_u32)args->rect.width});
+        const embed_u64 line = (embed_u64)row * COMPOSITOR_TILE;
+        if (!pooled)
+        {
+            compositor_deep_row_rounded(summed + line, rounded, width);
+        }
+        EMBED_CALL(compositor_deep_row, CompositorDeepCfg, .deep = args->deep + line,
+                   .source = pooled ? (tile + line) : rounded, .count = width, .light = COMPOSITOR_LIGHT_NONE,
+                   .dark = COMPOSITOR_DARK_NONE, .mode = COMPOSITOR_NORMAL);
     }
 }
 
@@ -1364,8 +1437,9 @@ EMBED_INLINE void compositor_cell_settled(const CompositorCtx *args)
     }
 }
 
-// The tile `cell` made whole into the raster, bottom layer to top, in the lane `lane`. It writes the pixels of the
-// tile, its pool tiles and the places of its light, and no other tile reads them
+// The tile `cell` made whole into the raster, bottom layer to top, in the lane `lane`. The layers sum in the deep
+// pixels of the lane, and the tile rounds to the bytes of the raster once. The call writes the pixels of the tile, its
+// pool tiles and the places of its light, and no other tile reads them
 static void compositor_cell_made(const CompositorCtx *args)
 {
     Compositor *const compositor = args->compositor;
@@ -1374,12 +1448,21 @@ static void compositor_cell_made(const CompositorCtx *args)
     const CompositorRect rect = compositor_cell_rect(surface, args->cell);
     // a tile lies inside its surface: none of its terms is negative
     embed_u32 *const target = raster->pixels + ((embed_u64)(embed_u32)rect.y * raster->width) + (embed_u32)rect.x;
-    for (embed_u32 line = 0u; line < (embed_u32)rect.height; line += 1u)
+    embed_u64 *const deep = args->lane->deep;
+    // the lowest layer needs no clear tile where it draws straight and hides all below it
+    embed_u32 lowest = 0u;
+    while ((lowest < COMPOSITOR_LAYERS) && (surface->layer[lowest].shown_count == 0u) &&
+           (((surface->lamp_layers >> lowest) & 1u) == 0u))
     {
-        for (embed_u32 at = 0u; at < (embed_u32)rect.width; at += 1u)
-        {
-            target[((embed_u64)line * raster->width) + at] = surface->clear;
-        }
+        lowest += 1u;
+    }
+    const int hidden = (lowest < COMPOSITOR_LAYERS) &&
+                       ((((surface->lamp_layers | surface->retained) >> lowest) & 1u) == 0u) &&
+                       (compositor_layer_hidden(&surface->layer[lowest], &rect) != 0u);
+    const embed_u64 clear = compositor_deep(surface->clear);
+    for (embed_u32 at = 0u; (at < COMPOSITOR_TILE_PIXELS) && !hidden; at += 1u)
+    {
+        deep[at] = clear;
     }
     for (embed_u32 at = 0u; at < COMPOSITOR_LAYERS; at += 1u)
     {
@@ -1388,7 +1471,7 @@ static void compositor_cell_made(const CompositorCtx *args)
         if ((surface->lamp_layers >> at) & 1u)
         {
             EMBED_CALL(compositor_lamp_layer, CompositorPartCfg, .compositor = compositor, .surface_read = surface,
-                       .layer_read = layer, .lane = args->lane, .layer = at, .target = target, .stride = raster->width,
+                       .layer_read = layer, .lane = args->lane, .layer = at, .deep = deep, .stride = COMPOSITOR_TILE,
                        .rect = rect);
             continue;
         }
@@ -1399,13 +1482,18 @@ static void compositor_cell_made(const CompositorCtx *args)
         if ((surface->retained >> at) & 1u)
         {
             EMBED_CALL(compositor_retained_compose, CompositorCtx, .compositor = compositor, .surface_read = surface,
-                       .layer = layer, .cell = args->cell, .target = target, .stride = raster->width, .rect = rect);
+                       .layer = layer, .lane = args->lane, .cell = args->cell, .deep = deep, .rect = rect);
         }
         else
         {
             EMBED_CALL(compositor_layer_draw, CompositorCtx, .compositor = compositor, .surface_read = surface,
-                       .layer = layer, .target = target, .stride = raster->width, .rect = rect);
+                       .layer = layer, .deep = deep, .rect = rect);
         }
+    }
+    for (embed_u32 line = 0u; line < (embed_u32)rect.height; line += 1u)
+    {
+        compositor_deep_row_rounded(deep + ((embed_u64)line * COMPOSITOR_TILE),
+                                    target + ((embed_u64)line * raster->width), (embed_u32)rect.width);
     }
 }
 

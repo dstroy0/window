@@ -374,9 +374,11 @@ void compositor_capsule_draw(const CompositorDrawCfg *args)
                                        .color = command->color,
                                        .pixels = colors},
                          1);
-        embed_u32 *const target = args->target + ((embed_u64)(embed_u32)(row - args->rect.y) * args->stride) +
-                                  (embed_u32)(first - args->rect.x);
-        EMBED_CALL(compositor_blend_row, CompositorBlendCfg, .target = target, .source = colors, .count = count,
-                   .light = COMPOSITOR_LIGHT_NONE, .dark = COMPOSITOR_DARK_NONE, .mode = COMPOSITOR_NORMAL);
+        const CompositorPlace place = compositor_place(args, first, row);
+        compositor_place_row(&place, &(CompositorBlendCfg){.source = colors,
+                                                           .count = count,
+                                                           .light = COMPOSITOR_LIGHT_NONE,
+                                                           .dark = COMPOSITOR_DARK_NONE,
+                                                           .mode = COMPOSITOR_NORMAL});
     }
 }

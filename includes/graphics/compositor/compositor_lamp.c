@@ -158,7 +158,7 @@ typedef struct
     const CompositorSurface *surface;
     const CompositorLayer *layer;
     embed_u32 layer_index;
-    embed_u32 *target;
+    embed_u64 *deep;
     embed_u32 stride;
     CompositorRect rect;
     CompositorRect work;
@@ -2513,7 +2513,7 @@ static void lamp_colors_draw(const LampTile *tile, embed_u32 reached)
                                                       .surface_read = tile->surface,
                                                       .layer_read = tile->layer,
                                                       .command = command,
-                                                      .target = tile->target,
+                                                      .deep = tile->deep,
                                                       .stride = tile->stride,
                                                       .rect = tile->rect});
             continue;
@@ -2554,14 +2554,14 @@ static void lamp_colors_draw(const LampTile *tile, embed_u32 reached)
                 LampRow sums;
                 lamp_row_sum(tile, command, mask, field, lit, part.x + (embed_i32)from, row, to - from, &sums);
                 // the row lies inside the tile and the target: it is not negative
-                embed_u32 *const line = tile->target + ((embed_u64)(embed_u32)(row - tile->rect.y) * tile->stride) +
+                embed_u64 *const line = tile->deep + ((embed_u64)(embed_u32)(row - tile->rect.y) * tile->stride) +
                                         (embed_u32)(part.x - tile->rect.x);
                 for (embed_u32 at = from; at < to; at += 1u)
                 {
                     if ((drawn[at] >> 24u) != 0u)
                     {
                         const embed_u32 place = (at - from) * 3u;
-                        line[at] = compositor_over_one(
+                        line[at] = compositor_deep_over_one(
                             line[at], lamp_pixel_lit(drawn[at], &sums.modulate[place], &sums.add[place]));
                     }
                 }
@@ -2583,7 +2583,7 @@ static void lamp_volume_block(const LampTile *tile, const LampTerms *terms)
     for (embed_i32 row = terms->top; row <= terms->bottom; row += 1)
     {
         // the row lies inside the tile and the target: it is not negative
-        embed_u32 *const line = tile->target + ((embed_u64)(embed_u32)(row - tile->rect.y) * tile->stride);
+        embed_u64 *const line = tile->deep + ((embed_u64)(embed_u32)(row - tile->rect.y) * tile->stride);
         for (embed_i32 column = terms->left; column <= terms->right; column += 1)
         {
             const float x = (float)column + 0.5f;
@@ -2601,19 +2601,20 @@ static void lamp_volume_block(const LampTile *tile, const LampTerms *terms)
             }
             const float add[3] = {terms->volume[0] * light.red * scale, terms->volume[1] * light.green * scale,
                                   terms->volume[2] * light.blue * scale};
-            const embed_u32 pixel = line[column - tile->rect.x];
-            embed_u32 alpha = pixel >> 24u;
-            embed_u32 made = 0u;
+            const embed_u64 pixel = line[column - tile->rect.x];
+            embed_u64 alpha = pixel >> 48u;
+            embed_u64 made = 0ULL;
             for (embed_u32 channel = 0u; channel < 3u; channel += 1u)
             {
-                const embed_u32 shift = 16u - (8u * channel);
-                const float value = (float)((pixel >> shift) & 0xffu) + add[channel];
-                // the value lies from 0 to 255, a byte, and the add of a half rounds it
-                const embed_u32 byte = (value >= 255.0f) ? 255u : (embed_u32)(value + 0.5f);
-                alpha = (byte > alpha) ? byte : alpha;
-                made |= byte << shift;
+                const embed_u32 shift = 32u - (16u * channel);
+                // a channel of 16 bits, which a float holds
+                const float value = (float)((pixel >> shift) & 0xffffu) + (add[channel] * 256.0f);
+                // the value lies from 0 to 255 times 256, and the add of a half rounds it
+                const embed_u64 deep = (value >= 65280.0f) ? 65280ULL : (embed_u64)(value + 0.5f);
+                alpha = (deep > alpha) ? deep : alpha;
+                made |= deep << shift;
             }
-            line[column - tile->rect.x] = made | (alpha << 24u);
+            line[column - tile->rect.x] = made | (alpha << 48u);
         }
     }
 }
@@ -2697,7 +2698,7 @@ void compositor_lamp_layer(const CompositorPartCfg *args)
                      .surface = surface,
                      .layer = args->layer_read,
                      .layer_index = args->layer,
-                     .target = args->target,
+                     .deep = args->deep,
                      .stride = args->stride,
                      .rect = args->rect,
                      .work = args->rect};

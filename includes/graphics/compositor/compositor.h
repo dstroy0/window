@@ -530,7 +530,10 @@ typedef struct
 // the most workers that make the tiles of a surface at once
 #define COMPOSITOR_LANES 16u
 
-// The work of a lit tile, which one worker of a compose holds alone. It holds the pixels of one command and the
+// The work of a tile, which one worker of a compose holds alone. It holds the deep pixels of the tile, and those of one
+// kept layer (compositor_internal.h).
+//
+// The rest is for a lit tile alone. It holds the pixels of one command and the
 // normals, four floats a pixel. It holds the light of each blend style over the tile, three floats a pixel. It holds
 // the self plane, the stencil and the unshadow plane, three floats a pixel. It holds the texels of the light.
 //
@@ -539,6 +542,8 @@ typedef struct
 // times of the worker, and the profile that takes them, EMBED_NULL for none
 typedef struct
 {
+    embed_u64 *deep;
+    embed_u64 *deep_layer;
     embed_u32 *lamp_pixels;
     float *lamp_normals;
     float *lamp_field;

@@ -186,6 +186,222 @@ void compositor_blend_row(const CompositorBlendCfg *args)
     blend_rest(&row, at);
 }
 
+// `source` blended over the deep pixel `target` by `mode`, as blend_one blends it over a pixel of bytes
+EMBED_INLINE embed_u64 blend_deep_one(embed_u64 target, embed_u32 source, embed_u32 mode)
+{
+    if (mode == COMPOSITOR_NORMAL)
+    {
+        return compositor_deep_over_one(target, source);
+    }
+    const embed_u32 lost = (source >> 24u) * COMPOSITOR_DEEP_SHARE;
+    embed_u64 made = 0ULL;
+    for (embed_u32 shift = 0u; shift < 32u; shift += 8u)
+    {
+        const embed_u32 put = (source >> shift) & 0xffu;
+        const embed_u32 had = (embed_u32)(target >> (2u * shift)) & 0xffffu;
+        // a channel of 16 bits times a share of 16 bits fits the word
+        const embed_u32 kept = had - ((had * lost) >> 16u);
+        const embed_u32 shared = (had * (put * COMPOSITOR_DEEP_SHARE)) >> 16u;
+        embed_u32 sum = (put << 8u) + kept;
+        if (mode == COMPOSITOR_ADDITIVE)
+        {
+            sum = (put << 8u) + had;
+        }
+        else if (mode == COMPOSITOR_SCREEN)
+        {
+            sum = (put << 8u) + (had - shared);
+        }
+        else if ((mode == COMPOSITOR_MULTIPLY) && (shift < 24u))
+        {
+            sum = shared + kept;
+        }
+        made |= (embed_u64)((sum > COMPOSITOR_DEEP_MOST) ? COMPOSITOR_DEEP_MOST : sum) << (2u * shift);
+    }
+    return made;
+}
+
+#if COMPOSITOR_VECTOR
+// two deep pixels, and their eight channels as words for the products
+typedef unsigned char BlendPair EMBED_VECTOR(8);
+typedef unsigned short BlendDeep EMBED_VECTOR(16);
+typedef embed_u32 BlendProducts EMBED_VECTOR(32);
+
+// the high 16 bits of the product of each lane
+EMBED_INLINE BlendDeep blend_high(BlendDeep one, BlendDeep other)
+{
+    return __builtin_convertvector(
+        (__builtin_convertvector(one, BlendProducts) * __builtin_convertvector(other, BlendProducts)) >> 16u,
+        BlendDeep);
+}
+
+// the sum of each lane, at 65535 at most. The compare is all ones in a lane that wrapped
+EMBED_INLINE BlendDeep blend_held(BlendDeep one, BlendDeep other)
+{
+    const BlendDeep sum = one + other;
+    return sum | (BlendDeep)(sum < one);
+}
+
+// two pixels of `source` blended over two deep ones by `mode`, as blend_deep_one blends one
+EMBED_INLINE BlendDeep blend_deep_two(BlendDeep target, BlendPair source, embed_u32 mode)
+{
+    const BlendDeep put = __builtin_convertvector(source, BlendDeep);
+    const BlendDeep alpha = __builtin_shufflevector(put, put, 3, 3, 3, 3, 7, 7, 7, 7);
+    const BlendDeep lifted = put << (unsigned short)8u;
+    if (mode == COMPOSITOR_ADDITIVE)
+    {
+        return blend_held(target, lifted);
+    }
+    if (mode == COMPOSITOR_SCREEN)
+    {
+        return blend_held(target - blend_high(target, put * (unsigned short)COMPOSITOR_DEEP_SHARE), lifted);
+    }
+    const BlendDeep kept = target - blend_high(target, alpha * (unsigned short)COMPOSITOR_DEEP_SHARE);
+    if (mode == COMPOSITOR_MULTIPLY)
+    {
+        static const BlendDeep s_alpha_lanes = {0u, 0u, 0u, 0xffffu, 0u, 0u, 0u, 0xffffu};
+        const BlendDeep shared = blend_high(target, put * (unsigned short)COMPOSITOR_DEEP_SHARE);
+        return blend_held(kept, (shared & ~s_alpha_lanes) | (lifted & s_alpha_lanes));
+    }
+    return blend_held(kept, lifted);
+}
+
+// the pixels of a row two at a time, by the one mode that the caller names. The answer is how many it made
+EMBED_INLINE embed_u32 blend_deep_lanes(const CompositorDeepCfg *args, const embed_u32 *source, embed_u32 count,
+                                        embed_u32 mode)
+{
+    embed_u32 at = 0u;
+    for (; (at + 2u) <= count; at += 2u)
+    {
+        BlendDeep target;
+        BlendPair pair;
+        __builtin_memcpy(&target, args->deep + at, EMBED_SIZEOF(target));
+        __builtin_memcpy(&pair, source + at, EMBED_SIZEOF(pair));
+        const BlendDeep made = blend_deep_two(target, pair, mode);
+        __builtin_memcpy(args->deep + at, &made, EMBED_SIZEOF(made));
+    }
+    return at;
+}
+#endif
+
+// the pixels of a row that has its tint already
+static void blend_deep_plain(const CompositorDeepCfg *args, const embed_u32 *source, embed_u32 count)
+{
+    embed_u32 at = 0u;
+#if COMPOSITOR_VECTOR
+    // each call has a mode that the compiler knows, and thus the loop of it has no branch
+    switch (args->mode)
+    {
+    case COMPOSITOR_ADDITIVE:
+        at = blend_deep_lanes(args, source, count, COMPOSITOR_ADDITIVE);
+        break;
+    case COMPOSITOR_MULTIPLY:
+        at = blend_deep_lanes(args, source, count, COMPOSITOR_MULTIPLY);
+        break;
+    case COMPOSITOR_SCREEN:
+        at = blend_deep_lanes(args, source, count, COMPOSITOR_SCREEN);
+        break;
+    default:
+        at = blend_deep_lanes(args, source, count, COMPOSITOR_NORMAL);
+        break;
+    }
+#endif
+    for (; at < count; at += 1u)
+    {
+        args->deep[at] = blend_deep_one(args->deep[at], source[at], args->mode);
+    }
+}
+
+void compositor_deep_row(const CompositorDeepCfg *args)
+{
+    if ((args->light == COMPOSITOR_LIGHT_NONE) && ((args->dark & 0x00ffffffu) == 0u))
+    {
+        blend_deep_plain(args, args->source, args->count);
+        return;
+    }
+    // the tint of a run goes into a row of bytes first, as a clear row of bytes takes it
+    embed_u32 tinted[COMPOSITOR_TILE];
+    for (embed_u32 from = 0u; from < args->count; from += COMPOSITOR_TILE)
+    {
+        const embed_u32 left = args->count - from;
+        const embed_u32 count = (left < COMPOSITOR_TILE) ? left : COMPOSITOR_TILE;
+        embed_u32 at = 0u;
+        const embed_u32 dark_lit = blend_dark_lit(args->dark, args->light);
+#if COMPOSITOR_VECTOR
+        const CompositorWide light = blend_wide_four(args->light);
+        const CompositorWide dark = blend_wide_four(dark_lit);
+        for (; (at + 4u) <= count; at += 4u)
+        {
+            CompositorBytes pixels;
+            __builtin_memcpy(&pixels, args->source + from + at, EMBED_SIZEOF(pixels));
+            pixels = blend_tinted_four(pixels, light, dark);
+            __builtin_memcpy(tinted + at, &pixels, EMBED_SIZEOF(pixels));
+        }
+#endif
+        for (; at < count; at += 1u)
+        {
+            tinted[at] = blend_tinted_one(args->source[from + at], args->light, dark_lit);
+        }
+        const CompositorDeepCfg run = {.deep = args->deep + from, .mode = args->mode};
+        blend_deep_plain(&run, tinted, count);
+    }
+}
+
+void compositor_deep_color(embed_u64 *deep, embed_u32 color, embed_u32 count)
+{
+    const embed_u32 alpha = color >> 24u;
+    if (alpha == 0u)
+    {
+        return;
+    }
+    embed_u32 at = 0u;
+    if (alpha == 255u)
+    {
+        const embed_u64 whole = compositor_deep(color);
+        for (; at < count; at += 1u)
+        {
+            deep[at] = whole;
+        }
+        return;
+    }
+#if COMPOSITOR_VECTOR
+    const embed_u32 two[2] = {color, color};
+    BlendPair pair;
+    __builtin_memcpy(&pair, two, EMBED_SIZEOF(pair));
+    for (; (at + 2u) <= count; at += 2u)
+    {
+        BlendDeep target;
+        __builtin_memcpy(&target, deep + at, EMBED_SIZEOF(target));
+        const BlendDeep made = blend_deep_two(target, pair, COMPOSITOR_NORMAL);
+        __builtin_memcpy(deep + at, &made, EMBED_SIZEOF(made));
+    }
+#endif
+    for (; at < count; at += 1u)
+    {
+        deep[at] = compositor_deep_over_one(deep[at], color);
+    }
+}
+
+void compositor_deep_row_rounded(const embed_u64 *deep, embed_u32 *pixels, embed_u32 count)
+{
+    embed_u32 at = 0u;
+#if COMPOSITOR_VECTOR
+    for (; (at + 4u) <= count; at += 4u)
+    {
+        CompositorWide channels;
+        __builtin_memcpy(&channels, deep + at, EMBED_SIZEOF(channels));
+        // The add of a half can wrap a sum past 65407, and that sum is a byte of 255. The compare is all ones there
+        const CompositorWide lifted = channels + (unsigned short)128u;
+        const CompositorWide whole = (lifted | (CompositorWide)(lifted < channels)) >> (unsigned short)8u;
+        const CompositorBytes bytes = __builtin_convertvector(whole, CompositorBytes);
+        __builtin_memcpy(pixels + at, &bytes, EMBED_SIZEOF(bytes));
+    }
+#endif
+    for (; at < count; at += 1u)
+    {
+        pixels[at] = compositor_deep_rounded(deep[at]);
+    }
+}
+
 void compositor_region_draw(const CompositorDrawCfg *args)
 {
     const CompositorCommand *const command = args->command;
@@ -220,12 +436,14 @@ void compositor_region_draw(const CompositorDrawCfg *args)
                                                                 .across = across,
                                                                 .count = count,
                                                                 .turned = turned});
-        embed_u32 *const target = args->target + ((embed_u64)(embed_u32)(row - args->rect.y) * args->stride) +
-                                  (embed_u32)(args->left - args->rect.x);
+        const CompositorPlace place = compositor_place(args, args->left, row);
         if (normals == EMBED_NULL)
         {
-            EMBED_CALL(compositor_blend_row, CompositorBlendCfg, .target = target, .source = source, .count = count,
-                       .light = command->color, .dark = command->dark, .mode = command->mode);
+            compositor_place_row(&place, &(CompositorBlendCfg){.source = source,
+                                                               .count = count,
+                                                               .light = command->color,
+                                                               .dark = command->dark,
+                                                               .mode = command->mode});
             continue;
         }
         // A lit row goes through its tint over a clear row, then through the lights, then blends by its mode. A
@@ -243,8 +461,11 @@ void compositor_region_draw(const CompositorDrawCfg *args)
                    .count = count, .x = (float)args->left + 0.5f, .y = (float)row + 0.5f, .flip = command->flip,
                    .lights = args->surface_read->light, .light_count = args->surface_read->lights,
                    .ambient = args->surface_read->ambient);
-        EMBED_CALL(compositor_blend_row, CompositorBlendCfg, .target = target, .source = lit, .count = count,
-                   .light = COMPOSITOR_LIGHT_NONE, .dark = COMPOSITOR_DARK_NONE, .mode = command->mode);
+        compositor_place_row(&place, &(CompositorBlendCfg){.source = lit,
+                                                           .count = count,
+                                                           .light = COMPOSITOR_LIGHT_NONE,
+                                                           .dark = COMPOSITOR_DARK_NONE,
+                                                           .mode = command->mode});
     }
 }
 

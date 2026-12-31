@@ -198,8 +198,93 @@ EMBED_INLINE int compositor_shadow_valid(embed_u32 shadow, embed_u32 cutoff, emb
     return (shadow <= COMPOSITOR_SHADOW_SELF) && (cutoff <= 0xffu) && (caster_layers < (1u << COMPOSITOR_LAYERS));
 }
 
+// A deep pixel is four channels of 16 bits in the order of the bytes of a pixel, each a channel of 255 times 256. A
+// tile sums its layers in deep pixels, and it rounds to bytes once. A pixel of bytes rounds at each layer.
+//
+// A layer keeps t - t a / 255 of a channel t, for its alpha a. The product with 257 a over 2^16 gives t a / 255, cut to
+// a whole number. A cut leaves less than one 256th of a step
+#define COMPOSITOR_DEEP_SHARE 257u
+#define COMPOSITOR_DEEP_MOST 0xffffu
+
+// the pixel `pixel` as a deep pixel
+EMBED_INLINE embed_u64 compositor_deep(embed_u32 pixel)
+{
+    embed_u64 made = 0ULL;
+    for (embed_u32 shift = 0u; shift < 32u; shift += 8u)
+    {
+        made |= (embed_u64)((pixel >> shift) & 0xffu) << ((2u * shift) + 8u);
+    }
+    return made;
+}
+
+// the deep pixel `deep` rounded to bytes, each at 255 at most
+EMBED_INLINE embed_u32 compositor_deep_rounded(embed_u64 deep)
+{
+    embed_u32 made = 0u;
+    for (embed_u32 shift = 0u; shift < 32u; shift += 8u)
+    {
+        // a channel is 16 bits
+        const embed_u32 channel = (embed_u32)(deep >> (2u * shift)) & 0xffffu;
+        const embed_u32 byte = (channel + 128u) >> 8u;
+        made |= ((byte > 255u) ? 255u : byte) << shift;
+    }
+    return made;
+}
+
+// `source` put over the deep pixel `target`, as compositor_over_one puts it over a pixel of bytes
+EMBED_INLINE embed_u64 compositor_deep_over_one(embed_u64 target, embed_u32 source)
+{
+    const embed_u32 lost = (source >> 24u) * COMPOSITOR_DEEP_SHARE;
+    embed_u64 made = 0ULL;
+    for (embed_u32 shift = 0u; shift < 32u; shift += 8u)
+    {
+        // a channel is 16 bits, and its product with 16 bits fits the word
+        const embed_u32 had = (embed_u32)(target >> (2u * shift)) & 0xffffu;
+        const embed_u32 sum = (had - ((had * lost) >> 16u)) + (((source >> shift) & 0xffu) << 8u);
+        made |= (embed_u64)((sum > COMPOSITOR_DEEP_MOST) ? COMPOSITOR_DEEP_MOST : sum) << (2u * shift);
+    }
+    return made;
+}
+
+// a row of pixels blended over a deep one: as CompositorBlendCfg, with the deep pixels in `deep`
+typedef struct
+{
+    embed_u64 *deep;
+    const embed_u32 *source;
+    embed_u32 count;
+    embed_u32 light;
+    embed_u32 dark;
+    embed_u32 mode;
+} CompositorDeepCfg;
+
+// `count` pixels of `source` through the tint and the mode of the call, blended over `deep`
+void compositor_deep_row(const CompositorDeepCfg *args);
+// `count` deep pixels of `deep` with the color `color` over each, and `count` of them rounded into `pixels`
+void compositor_deep_color(embed_u64 *deep, embed_u32 color, embed_u32 count);
+void compositor_deep_row_rounded(const embed_u64 *deep, embed_u32 *pixels, embed_u32 count);
+
 typedef struct CompositorDrawCfg CompositorDrawCfg;
 typedef struct CompositorPartCfg CompositorPartCfg;
+
+// The place of a row of a draw: its pixels of bytes, or its deep pixels, EMBED_NULL for the other
+typedef struct
+{
+    embed_u32 *pixels;
+    embed_u64 *deep;
+} CompositorPlace;
+
+// a row of `source` blended at `place`, in the pixels that the place has
+EMBED_INLINE void compositor_place_row(const CompositorPlace *place, const CompositorBlendCfg *row)
+{
+    if (place->deep != EMBED_NULL)
+    {
+        EMBED_CALL(compositor_deep_row, CompositorDeepCfg, .deep = place->deep, .source = row->source,
+                   .count = row->count, .light = row->light, .dark = row->dark, .mode = row->mode);
+        return;
+    }
+    EMBED_CALL(compositor_blend_row, CompositorBlendCfg, .target = place->pixels, .source = row->source,
+               .count = row->count, .light = row->light, .dark = row->dark, .mode = row->mode);
+}
 
 // The region `command` drawn into the target. The pixels `left` to `right` across and `top` to `bottom` down are the
 // part that it draws, both ends in. The top left of the target is the pixel at the x and y of `rect`, `stride` pixels
@@ -243,6 +328,7 @@ struct CompositorDrawCfg
     const CompositorSurface *surface_read;
     const CompositorCommand *command;
     embed_u32 *target;
+    embed_u64 *deep;
     embed_u32 stride;
     CompositorRect rect;
     embed_i32 left;
@@ -261,11 +347,22 @@ struct CompositorPartCfg
     embed_u32 layer;
     const CompositorCommand *command;
     embed_u32 *target;
+    embed_u64 *deep;
     embed_u32 stride;
     CompositorRect rect;
     int lamps;
     CompositorRect *part_out;
 };
+
+// The place of the pixel `column`, `row` in the target of a draw. A draw into deep pixels has them in `deep`, and one
+// into bytes has them in `target`. The pixel lies inside the target
+EMBED_INLINE CompositorPlace compositor_place(const CompositorDrawCfg *args, embed_i32 column, embed_i32 row)
+{
+    const embed_u64 at =
+        ((embed_u64)(embed_u32)(row - args->rect.y) * args->stride) + (embed_u32)(column - args->rect.x);
+    return (args->deep != EMBED_NULL) ? (CompositorPlace){.deep = args->deep + at}
+                                      : (CompositorPlace){.pixels = args->target + at};
+}
 
 // The read of a row of a region. It holds the command and the image that it reads. `source_row` is the row of the
 // rectangle that it reads, or the column of the rectangle for a region that turns across its diagonal. Then come the
