@@ -12,6 +12,7 @@
 // the places of that tile. The light tiles go from place to place by a compare and swap of one word. A light tile that
 // this compose read keeps its place to the end of the compose
 #include "compositor_internal.h"
+#include "memoria_operor/memoria_operor.h"
 
 // the primes of the 64-bit round of xxHash, and the bits of its turn
 #define KEPT_PRIME_ONE 0x9e3779b185ebca87ULL
@@ -43,7 +44,7 @@ embed_u64 compositor_kept_digest(const CompositorDigestCfg *args)
         }
     }
     embed_u64 rest[4] = {0ULL, 0ULL, 0ULL, 0ULL};
-    __builtin_memcpy(rest, bytes + at, args->count - at);
+    EMBED_CALL(memor.cpy, MemoriaCfg, .dst = rest, .src = bytes + at, .bytes = args->count - at);
     embed_u64 digest = args->count;
     for (embed_u32 one = 0u; one < 4u; one += 1u)
     {
@@ -117,7 +118,8 @@ float *compositor_kept_light(const CompositorKeptCfg *args)
     float *const light = compositor->light_pool + ((embed_u64)kept * COMPOSITOR_KEPT_FLOATS);
     if (*args->empty_out)
     {
-        __builtin_memset(light, 0, COMPOSITOR_KEPT_FLOATS * EMBED_SIZEOF(float));
+        EMBED_CALL(memor.set, MemoriaCfg, .dst = light, .val = 0,
+                   .bytes = COMPOSITOR_KEPT_FLOATS * EMBED_SIZEOF(float));
     }
     return light;
 }

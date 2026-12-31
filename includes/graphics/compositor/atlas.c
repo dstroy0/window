@@ -8,6 +8,7 @@
 #include "skyline.h"
 
 #include "base/arith/arith.h"
+#include "memoria_operor/memoria_operor.h"
 
 // the alignment of the parts of a block in bytes, and the gutter of a page, the empty pixels right of and below a glyph
 #define ATLAS_ALIGN 64ULL
@@ -84,11 +85,13 @@ unsigned char *compositor_atlas_place(Compositor *compositor, unsigned char *pla
     }
     compositor->entry = (CompositorGlyphEntry *)(void *)place;
     place += ATLAS_ALIGNED((embed_u64)limits->glyphs_max * EMBED_SIZEOF(CompositorGlyphEntry));
-    __builtin_memset(compositor->entry, 0, (embed_u64)limits->glyphs_max * EMBED_SIZEOF(CompositorGlyphEntry));
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = compositor->entry, .val = 0,
+               .bytes = (embed_u64)limits->glyphs_max * EMBED_SIZEOF(CompositorGlyphEntry));
     const embed_u32 hash_size = atlas_hash_size(limits->glyphs_max);
     compositor->hash = (embed_u32 *)(void *)place;
     place += ATLAS_ALIGNED((embed_u64)hash_size * EMBED_SIZEOF(embed_u32));
-    __builtin_memset(compositor->hash, 0, (embed_u64)hash_size * EMBED_SIZEOF(embed_u32));
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = compositor->hash, .val = 0,
+               .bytes = (embed_u64)hash_size * EMBED_SIZEOF(embed_u32));
     compositor->hash_mask = hash_size - 1u;
     compositor->ranges = 0u;
     compositor->reserved = 0u;
@@ -218,7 +221,8 @@ EMBED_INLINE void atlas_page_evict(const AtlasCtx *args)
             compositor->entry[entry].baked = 0u;
         }
     }
-    __builtin_memset(compositor->hash, 0, ((embed_u64)compositor->hash_mask + 1ULL) * EMBED_SIZEOF(embed_u32));
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = compositor->hash, .val = 0,
+               .bytes = ((embed_u64)compositor->hash_mask + 1ULL) * EMBED_SIZEOF(embed_u32));
     for (embed_u32 entry = compositor->reserved; entry < compositor->limits.glyphs_max; entry += 1u)
     {
         if (compositor->entry[entry].baked)
@@ -318,12 +322,13 @@ embed_u32 compositor_glyph_bake(const CompositorGlyphBakeCfg *args)
         // the old box cleared first: none of its coverage then stays beside a smaller glyph
         for (embed_u32 row = 0u; row < old->height; row += 1u)
         {
-            __builtin_memset(bytes + ((embed_u64)(y + row) * side) + x, 0, old->width);
+            EMBED_CALL(memor.set, MemoriaCfg, .dst = bytes + ((embed_u64)(y + row) * side) + x, .val = 0,
+                       .bytes = old->width);
         }
         for (embed_u32 row = 0u; row < args->height; row += 1u)
         {
-            __builtin_memcpy(bytes + ((embed_u64)(y + row) * side) + x, args->coverage + ((embed_u64)row * args->width),
-                             args->width);
+            EMBED_CALL(memor.cpy, MemoriaCfg, .dst = bytes + ((embed_u64)(y + row) * side) + x,
+                       .src = args->coverage + ((embed_u64)row * args->width), .bytes = args->width);
         }
         EMBED_ATOMIC_STORE(&compositor->page[page].stamp, compositor->stamp);
     }
@@ -347,8 +352,8 @@ embed_u32 compositor_glyph_bake(const CompositorGlyphBakeCfg *args)
         unsigned char *const bytes = compositor->coverage + ((embed_u64)page * side * side);
         for (embed_u32 row = 0u; row < args->height; row += 1u)
         {
-            __builtin_memcpy(bytes + ((embed_u64)(y + row) * side) + x, args->coverage + ((embed_u64)row * args->width),
-                             args->width);
+            EMBED_CALL(memor.cpy, MemoriaCfg, .dst = bytes + ((embed_u64)(y + row) * side) + x,
+                       .src = args->coverage + ((embed_u64)row * args->width), .bytes = args->width);
         }
         taken->pinned |= (ranged != COMPOSITOR_NO_GLYPH);
         EMBED_ATOMIC_STORE(&taken->stamp, compositor->stamp);

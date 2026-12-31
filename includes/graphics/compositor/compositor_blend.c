@@ -8,6 +8,7 @@
 // a row of its own, and then blends that row. A region that turns across its diagonal reads a column of the image in
 // the same way
 #include "compositor_internal.h"
+#include "memoria_operor/memoria_operor.h"
 
 typedef struct
 {
@@ -229,7 +230,7 @@ void compositor_region_draw(const CompositorDrawCfg *args)
         }
         // A lit row goes through its tint over a clear row, then through the lights, then blends by its mode. A
         // pixel's place is its center
-        __builtin_memset(lit, 0, (embed_u64)count * EMBED_SIZEOF(embed_u32));
+        EMBED_CALL(memor.set, MemoriaCfg, .dst = lit, .val = 0, .bytes = (embed_u64)count * EMBED_SIZEOF(embed_u32));
         EMBED_CALL(compositor_blend_row, CompositorBlendCfg, .target = lit, .source = source, .count = count,
                    .light = command->color, .dark = command->dark, .mode = COMPOSITOR_NORMAL);
         EMBED_CALL(compositor_light_row, CompositorLightRowCfg, .pixels = lit,

@@ -9,6 +9,7 @@
 #include "compositor_internal.h"
 
 #include "base/job_ring/job_workers.h"
+#include "memoria_operor/memoria_operor.h"
 
 // the alignment of the parts of a block, in bytes: a cache line
 #define COMPOSITOR_ALIGN 64ULL
@@ -157,7 +158,8 @@ static unsigned char *compositor_lane_laid(const CompositorLimitsCfg *limits, Co
     place += COMPOSITOR_ALIGNED((embed_u64)COMPOSITOR_KEPT_LAMPS * COMPOSITOR_LAMP_TEXELS_ALL *
                                 EMBED_SIZEOF(CompositorReach));
     lane->reach_digest = (embed_u64 *)(void *)place;
-    __builtin_memset(lane->reach_digest, 0, COMPOSITOR_KEPT_LAMPS * EMBED_SIZEOF(embed_u64));
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = lane->reach_digest, .val = 0,
+               .bytes = COMPOSITOR_KEPT_LAMPS * EMBED_SIZEOF(embed_u64));
     return place + COMPOSITOR_ALIGNED(COMPOSITOR_KEPT_LAMPS * EMBED_SIZEOF(embed_u64));
 }
 
@@ -169,7 +171,7 @@ int compositor_init(const CompositorInitCfg *args)
     {
         return 0;
     }
-    __builtin_memset(compositor, 0, EMBED_SIZEOF(*compositor));
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = compositor, .val = 0, .bytes = EMBED_SIZEOF(*compositor));
     compositor->limits = args->limits;
     const CompositorLimitsCfg *const limits = &compositor->limits;
     // the block's first byte on a cache line: the block is the caller's, its address a plain number here
@@ -227,10 +229,12 @@ int compositor_init(const CompositorInitCfg *args)
         const embed_u64 places = (embed_u64)cells * surfaces * COMPOSITOR_LAYERS * COMPOSITOR_KEPT_LAMPS;
         compositor->light_cells = cells;
         compositor->light_place = (CompositorLightPlace *)(void *)place;
-        __builtin_memset(compositor->light_place, 0, places * EMBED_SIZEOF(CompositorLightPlace));
+        EMBED_CALL(memor.set, MemoriaCfg, .dst = compositor->light_place, .val = 0,
+                   .bytes = places * EMBED_SIZEOF(CompositorLightPlace));
         place += COMPOSITOR_ALIGNED(places * EMBED_SIZEOF(CompositorLightPlace));
         compositor->light_tile = (CompositorLightTile *)(void *)place;
-        __builtin_memset(compositor->light_tile, 0, (embed_u64)limits->light_tiles * EMBED_SIZEOF(CompositorLightTile));
+        EMBED_CALL(memor.set, MemoriaCfg, .dst = compositor->light_tile, .val = 0,
+                   .bytes = (embed_u64)limits->light_tiles * EMBED_SIZEOF(CompositorLightTile));
         place += COMPOSITOR_ALIGNED((embed_u64)limits->light_tiles * EMBED_SIZEOF(CompositorLightTile));
         compositor->light_pool = (float *)(void *)place;
     }
@@ -295,16 +299,20 @@ int compositor_lamp_roomed(const CompositorRoomCfg *args)
         // each count is in both rooms, and the old room holds that many of each
         if (surface->lamps != 0u)
         {
-            __builtin_memcpy(lamp, surface->lamp, (embed_u64)surface->lamps * EMBED_SIZEOF(CompositorLamp));
-            __builtin_memcpy(lamp_box, surface->lamp_box, (embed_u64)surface->lamps * EMBED_SIZEOF(CompositorRect));
+            EMBED_CALL(memor.cpy, MemoriaCfg, .dst = lamp, .src = surface->lamp,
+                       .bytes = (embed_u64)surface->lamps * EMBED_SIZEOF(CompositorLamp));
+            EMBED_CALL(memor.cpy, MemoriaCfg, .dst = lamp_box, .src = surface->lamp_box,
+                       .bytes = (embed_u64)surface->lamps * EMBED_SIZEOF(CompositorRect));
         }
         if (surface->points != 0u)
         {
-            __builtin_memcpy(point, surface->point, (embed_u64)surface->points * EMBED_SIZEOF(CompositorPoint));
+            EMBED_CALL(memor.cpy, MemoriaCfg, .dst = point, .src = surface->point,
+                       .bytes = (embed_u64)surface->points * EMBED_SIZEOF(CompositorPoint));
         }
         if (surface->edges != 0u)
         {
-            __builtin_memcpy(edge, surface->edge, (embed_u64)surface->edges * EMBED_SIZEOF(CompositorEdge));
+            EMBED_CALL(memor.cpy, MemoriaCfg, .dst = edge, .src = surface->edge,
+                       .bytes = (embed_u64)surface->edges * EMBED_SIZEOF(CompositorEdge));
         }
         surface->lamp = lamp;
         surface->lamp_box = lamp_box;
@@ -499,7 +507,8 @@ int compositor_surface_open(const CompositorSurfaceCfg *args)
     surface->words = ((surface->columns * surface->rows) + 63u) >> 6u;
     const embed_u32 cells = surface->columns * surface->rows;
     // a block can come with old bytes, and a bit past the grid is a tile outside the raster
-    __builtin_memset(surface->dirty, 0, (embed_u64)surface->words * EMBED_SIZEOF(embed_u64));
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = surface->dirty, .val = 0,
+               .bytes = (embed_u64)surface->words * EMBED_SIZEOF(embed_u64));
     for (embed_u32 cell = 0u; cell < cells; cell += 1u)
     {
         EMBED_CALL(compositor_bit_set, CompositorCtx, .bits = surface->dirty, .cell = cell);
@@ -512,7 +521,8 @@ int compositor_surface_open(const CompositorSurfaceCfg *args)
         layer->glyphs_shown_count = 0u;
         layer->glyphs_recorded_count = 0u;
         layer->recording = 0;
-        __builtin_memset(layer->dirty, 0, (embed_u64)surface->words * EMBED_SIZEOF(embed_u64));
+        EMBED_CALL(memor.set, MemoriaCfg, .dst = layer->dirty, .val = 0,
+                   .bytes = (embed_u64)surface->words * EMBED_SIZEOF(embed_u64));
         for (embed_u32 cell = 0u; cell < cells; cell += 1u)
         {
             layer->slots[cell] = COMPOSITOR_NONE;
@@ -866,8 +876,8 @@ int compositor_glyphs(const CompositorGlyphsCfg *args)
         return 1;
     }
     const embed_u32 first = layer->glyphs_recorded_count;
-    __builtin_memcpy(layer->glyphs_recorded + first, args->glyphs,
-                     (embed_u64)args->count * EMBED_SIZEOF(CompositorGlyph));
+    EMBED_CALL(memor.cpy, MemoriaCfg, .dst = layer->glyphs_recorded + first, .src = args->glyphs,
+               .bytes = (embed_u64)args->count * EMBED_SIZEOF(CompositorGlyph));
     layer->glyphs_recorded_count += args->count;
     const CompositorCommand command = {.type = COMPOSITOR_GLYPH_RUN,
                                        .color = args->color,
@@ -899,8 +909,8 @@ int compositor_replay(const CompositorReplayCfg *args)
     const embed_u32 base = layer->glyphs_recorded_count;
     if (args->glyph_count != 0u)
     {
-        __builtin_memcpy(layer->glyphs_recorded + base, args->glyphs,
-                         (embed_u64)args->glyph_count * EMBED_SIZEOF(CompositorGlyph));
+        EMBED_CALL(memor.cpy, MemoriaCfg, .dst = layer->glyphs_recorded + base, .src = args->glyphs,
+                   .bytes = (embed_u64)args->glyph_count * EMBED_SIZEOF(CompositorGlyph));
         layer->glyphs_recorded_count += args->glyph_count;
     }
     for (embed_u32 at = 0u; at < args->count; at += 1u)
@@ -1292,7 +1302,8 @@ EMBED_INLINE void compositor_retained_compose(const CompositorCtx *args)
     embed_u32 *const tile = compositor->pool + ((embed_u64)slot * COMPOSITOR_TILE_PIXELS);
     if ((layer->dirty[args->cell >> 6u] >> (args->cell & 63u)) & 1u)
     {
-        __builtin_memset(tile, 0, COMPOSITOR_TILE_PIXELS * EMBED_SIZEOF(embed_u32));
+        EMBED_CALL(memor.set, MemoriaCfg, .dst = tile, .val = 0,
+                   .bytes = COMPOSITOR_TILE_PIXELS * EMBED_SIZEOF(embed_u32));
         EMBED_CALL(compositor_layer_draw, CompositorCtx, .compositor = compositor, .surface_read = args->surface_read,
                    .layer = layer, .target = tile, .stride = COMPOSITOR_TILE, .rect = args->rect);
     }

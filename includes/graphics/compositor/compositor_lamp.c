@@ -19,6 +19,7 @@
 #include "compositor_internal.h"
 
 #include "base/arith/arith.h"
+#include "memoria_operor/memoria_operor.h"
 
 // The step of a byte of a color, and of a byte of a normal. The least length of a way, which keeps a divide off 0.
 // Half a turn, and the angle of the edge of a shadow at a softness of 1. The angle that the test of a cone adds to
@@ -1062,8 +1063,8 @@ static int lamp_edge_fills(const LampTile *tile, const CompositorEdge *edge, emb
 static void lamp_planes_make(const LampTile *tile)
 {
     const CompositorSurface *const surface = tile->surface;
-    __builtin_memset(tile->lane->lamp_planes, 0,
-                     (embed_u64)tile->work.width * (embed_u64)tile->work.height * 3ULL * EMBED_SIZEOF(float));
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = tile->lane->lamp_planes, .val = 0,
+               .bytes = (embed_u64)tile->work.width * (embed_u64)tile->work.height * 3ULL * EMBED_SIZEOF(float));
     CompositorRect piece[9];
     const embed_u32 pieces = lamp_pieces(tile, piece);
     for (embed_u32 layer = 0u; layer < COMPOSITOR_LAYERS; layer += 1u)
@@ -1678,8 +1679,8 @@ static void lamp_normals_part(const LampTile *tile, const CompositorCommand *com
 // pixels, a piece at a time. The work pixels are clear after each command
 static void lamp_normals_make(const LampTile *tile)
 {
-    __builtin_memset(tile->lane->lamp_normals, 0,
-                     (embed_u64)tile->work.width * (embed_u64)tile->work.height * 4ULL * EMBED_SIZEOF(float));
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = tile->lane->lamp_normals, .val = 0,
+               .bytes = (embed_u64)tile->work.width * (embed_u64)tile->work.height * 4ULL * EMBED_SIZEOF(float));
     CompositorRect piece[9];
     const embed_u32 pieces = lamp_pieces(tile, piece);
     for (embed_u32 at = 0u; at < tile->layer->shown_count; at += 1u)
@@ -2329,7 +2330,7 @@ static embed_u32 lamp_set_make(const LampTile *tile, embed_u32 reached, embed_u3
         float *const styled = made + (lamp->style * floats);
         if (((lit >> lamp->style) & 1u) == 0u)
         {
-            __builtin_memset(styled, 0, floats * EMBED_SIZEOF(float));
+            EMBED_CALL(memor.set, MemoriaCfg, .dst = styled, .val = 0, .bytes = floats * EMBED_SIZEOF(float));
             lit |= 1u << lamp->style;
         }
         lamp_light_add(tile, &terms, own, first_place, styled);
@@ -2405,8 +2406,8 @@ static void lamp_row_sum(const LampTile *tile, const CompositorCommand *command,
                          LampRow *sums)
 {
     const embed_u32 floats = count * 3u;
-    __builtin_memset(sums->modulate, 0, floats * EMBED_SIZEOF(float));
-    __builtin_memset(sums->add, 0, floats * EMBED_SIZEOF(float));
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = sums->modulate, .val = 0, .bytes = floats * EMBED_SIZEOF(float));
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = sums->add, .val = 0, .bytes = floats * EMBED_SIZEOF(float));
     const embed_u64 place = lamp_place(tile, column, row);
     for (embed_u32 style = 0u; style < COMPOSITOR_STYLES; style += 1u)
     {
@@ -2533,7 +2534,8 @@ static void lamp_colors_draw(const LampTile *tile, embed_u32 reached)
                     }
                 }
             }
-            __builtin_memset(drawn, 0, (embed_u64)(embed_u32)part.width * EMBED_SIZEOF(embed_u32));
+            EMBED_CALL(memor.set, MemoriaCfg, .dst = drawn, .val = 0,
+                       .bytes = (embed_u64)(embed_u32)part.width * EMBED_SIZEOF(embed_u32));
         }
     }
 }
@@ -2724,9 +2726,9 @@ void compositor_lamp_layer(const CompositorPartCfg *args)
     }
     // the work pixels serve the work, and then the tile at the stride of a tile
     const embed_u64 work_pixels = (embed_u64)tile.work.width * (embed_u64)tile.work.height;
-    __builtin_memset(lane->lamp_pixels, 0,
-                     ((work_pixels > COMPOSITOR_TILE_PIXELS) ? work_pixels : COMPOSITOR_TILE_PIXELS) *
-                         EMBED_SIZEOF(embed_u32));
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = lane->lamp_pixels, .val = 0,
+               .bytes = ((work_pixels > COMPOSITOR_TILE_PIXELS) ? work_pixels : COMPOSITOR_TILE_PIXELS) *
+                        EMBED_SIZEOF(embed_u32));
     const int shown = args->layer_read->shown_count != 0u;
     LampMade made = {0, 0};
     tile.made = &made;
