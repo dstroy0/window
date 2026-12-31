@@ -14,6 +14,7 @@
 // A normal map turned from a lamp takes less of it. A volume lights empty space. A lamp set the same again draws
 // nothing, and a surface with no lamp draws its layers unlit again
 #include "../../../window_check.h"
+#include "base/arith/arith.h"
 #include "graphics/compositor/compositor.h"
 
 #define TEST_WIDTH 64u
@@ -287,6 +288,44 @@ static void cookies_checked(void)
               "a sprite lamp with a turned box lights the turned box alone, its top row ahead");
     lamp.wide = 0.0f;
     cli_check(!lamps_set(&lamp, 1u, square, 4u), "a cookie over an empty box is refused");
+}
+
+// A cone that fades over its whole width, whole along its radius. Each pixel of the disc takes the falloff of its share
+// of the cone, to a step of a byte. The arc cosine of arith gives that share
+static void cone_fades_checked(void)
+{
+    filled(TEST_GRAY);
+    CompositorLamp lamp = spot_lamp(32.5f, 32.5f, 24.0f);
+    lamp.inner_radius = 24.0f;
+    lamp.inner_angle = 30.0f;
+    lamp.outer_angle = 250.0f;
+    lamp.facing_x = 0.6f;
+    lamp.facing_y = -0.8f;
+    const int lit = lamps_set(&lamp, 1u, EMBED_NULL, 0u) && (composed() == 1u);
+    unsigned int wrong = 0u;
+    unsigned int faded = 0u;
+    for (embed_u32 y = 0u; y < TEST_HEIGHT; y += 1u)
+    {
+        for (embed_u32 x = 0u; x < TEST_WIDTH; x += 1u)
+        {
+            const double way_x = (double)x - 32.0;
+            const double way_y = (double)y - 32.0;
+            const double distance = arith_hypot(way_x, way_y);
+            if ((distance < 1.0) || (distance > 23.0))
+            {
+                continue;
+            }
+            const double cosine = arith_clamp(((way_x * 0.6) - (way_y * 0.8)) / distance, -1.0, 1.0);
+            const double turned = arith_acos(cosine) * 360.0 / ARITH_PI;
+            const double share = arith_clamp((250.0 - turned) / 220.0, 0.0, 1.0);
+            const double light = (double)compositor_lamp.falloff((float)share, 0.5f) * 128.0;
+            // a red and a light lie from 0 to 128
+            const double gap = arith_abs((double)red_at(x, y) - light);
+            wrong += (gap > 0.6) ? 1u : 0u;
+            faded += ((share > 0.0) && (share < 1.0)) ? 1u : 0u;
+        }
+    }
+    cli_check(lit && (wrong == 0u) && (faded > 500u), "a cone fades by the angle of each pixel from its middle");
 }
 
 static void shapes_checked(void)
@@ -1328,6 +1367,7 @@ void test_compositor_lamp_checks(void)
     moved_checked();
     masks_checked();
     shapes_checked();
+    cone_fades_checked();
     meshes_checked();
     casters_checked();
     reached_checked();

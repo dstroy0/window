@@ -1178,6 +1178,40 @@ static LampLight lamp_cookie_texel(const LampTile *tile, const CompositorLamp *l
     return light;
 }
 
+// The known points of a half circle, each the cosine and the sine of a step of 1/32 of a half turn
+#define LAMP_POINTS 32u
+static const float s_lamp_points[LAMP_POINTS + 1u][2] = {
+    {1.000000000f, 0.000000000f},  {0.995184727f, 0.098017140f},  {0.980785280f, 0.195090322f},
+    {0.956940336f, 0.290284677f},  {0.923879533f, 0.382683432f},  {0.881921264f, 0.471396737f},
+    {0.831469612f, 0.555570233f},  {0.773010453f, 0.634393284f},  {0.707106781f, 0.707106781f},
+    {0.634393284f, 0.773010453f},  {0.555570233f, 0.831469612f},  {0.471396737f, 0.881921264f},
+    {0.382683432f, 0.923879533f},  {0.290284677f, 0.956940336f},  {0.195090322f, 0.980785280f},
+    {0.098017140f, 0.995184727f},  {0.000000000f, 1.000000000f},  {-0.098017140f, 0.995184727f},
+    {-0.195090322f, 0.980785280f}, {-0.290284677f, 0.956940336f}, {-0.382683432f, 0.923879533f},
+    {-0.471396737f, 0.881921264f}, {-0.555570233f, 0.831469612f}, {-0.634393284f, 0.773010453f},
+    {-0.707106781f, 0.707106781f}, {-0.773010453f, 0.634393284f}, {-0.831469612f, 0.555570233f},
+    {-0.881921264f, 0.471396737f}, {-0.923879533f, 0.382683432f}, {-0.956940336f, 0.290284677f},
+    {-0.980785280f, 0.195090322f}, {-0.995184727f, 0.098017140f}, {-1.000000000f, 0.000000000f},
+};
+
+// The turn between a way and a unit, as a share of a half turn. `dot` is their dot product and `side` the size of their
+// cross product. The way lies between two of the known points, by the signs of its cross products with them. Its place
+// between the two is a ratio, and the length of the way falls out of it. It is within 2^-17 of the turn
+static float lamp_turn(float dot, float side)
+{
+    embed_u32 low = 0u;
+    for (embed_u32 step = LAMP_POINTS / 2u; step != 0u; step /= 2u)
+    {
+        const float *const point = s_lamp_points[low + step];
+        low += (((point[0] * side) - (point[1] * dot)) >= 0.0f) ? step : 0u;
+    }
+    const float *const from = s_lamp_points[low];
+    const float *const to = s_lamp_points[low + 1u];
+    const float before = (from[0] * side) - (from[1] * dot);
+    const float after = (dot * to[1]) - (side * to[0]);
+    return ((float)low + (before / (before + after))) * (1.0f / (float)LAMP_POINTS);
+}
+
 // The light of the lamp of `terms` at the place `x`, `y`, as the lights of Unity give it (Light2D.shader,
 // LightingUtility.hlsl). A spot takes the multiplier of its inner radius and its cone, then the falloff curve. A
 // freeform lamp is whole inside its polygon and fades over its band, then the falloff curve. A mesh lamp is whole
@@ -1208,9 +1242,8 @@ static LampLight lamp_light(const LampTile *tile, const LampTerms *terms, float 
         float cone = 1.0f;
         if (!terms->full && (distance > LAMP_NEAR))
         {
-            const float cosine =
-                arith_clamp_f32(((way_x * terms->facing_x) + (way_y * terms->facing_y)) / distance, -1.0f, 1.0f);
-            const float turn = arith_acos_f32(cosine) / LAMP_HALF_TURN;
+            const float cross = (way_x * terms->facing_y) - (way_y * terms->facing_x);
+            const float turn = lamp_turn((way_x * terms->facing_x) + (way_y * terms->facing_y), arith_abs_f32(cross));
             const float span = terms->outer_turn - terms->inner_turn;
             cone = (span > 0.0f) ? lamp_saturate((terms->outer_turn - turn) / span)
                                  : ((turn <= terms->outer_turn) ? 1.0f : 0.0f);
