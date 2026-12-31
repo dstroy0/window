@@ -456,10 +456,12 @@ static void wayland_append(const SystemWaylandCtx *args)
     unsigned int rows = args->rows;
     unsigned int left = args->left;
     unsigned int columns = args->columns;
+    const int first = !system->pictured;
+    system->pictured = 1;
     // The frame has the window's sides in pixels, which the raster's need not match. The view can draw wider than
     // the window, and a resize can come before the raster at the new sides. The frame takes the part where both lie,
     // as a server of X11 clips a copy to its window. The rest keeps the window's background
-    if ((system->width != system->frame_width) || (system->height != system->frame_height) ||
+    if (first || (system->width != system->frame_width) || (system->height != system->frame_height) ||
         (system->pool_map == EMBED_NULL))
     {
         if (!EMBED_CALL(wayland_pool_sized, SystemWaylandCtx, .system = system, .width = system->width,
@@ -495,6 +497,34 @@ static void wayland_append(const SystemWaylandCtx *args)
     // the part lies in the raster, whose sides are far inside an int
     wayland_behind_grown(system, (int)left, (int)from, (int)(left + across), (int)(from + down));
     wayland_commit(system);
+}
+
+// The background of `system` and of each window that it owns, committed where no picture came in time. The compositor
+// shows a surface only from its first buffer, and a program that runs thus always shows its window. The answer is the
+// milliseconds to the next one, or -1 where no window waits
+int wayland_ground_due(WaylandSystem *system)
+{
+    int next = -1;
+    for (WaylandSystem *one = system; one != EMBED_NULL; one = one->owned)
+    {
+        if (!one->configured || one->pictured || one->closed || (one->width == 0u) || (one->height == 0u))
+        {
+            continue;
+        }
+        const long long left = one->ground_at - wayland_now_ms();
+        if (left > 0LL)
+        {
+            // the wait is WAYLAND_GROUND_MS at most, which an int counts
+            next = ((next < 0) || (left < (long long)next)) ? (int)left : next;
+        }
+        else if (((one->width != one->frame_width) || (one->height != one->frame_height)) &&
+                 EMBED_CALL(wayland_pool_sized, SystemWaylandCtx, .system = one, .width = one->width,
+                            .height = one->height))
+        {
+            wayland_commit(one);
+        }
+    }
+    return next;
 }
 
 // ---- the sizes and the scale ----

@@ -171,11 +171,15 @@ void wayland_system_run(WaylandSystem *system)
             // the key that repeats closed the window, and no event has to come after that to end a wait
             break;
         }
+        const int ground_wait = wayland_ground_due(system);
+        // -1 is a wait with no end, and else the shorter of the two ends the wait
+        const int wait =
+            ((ground_wait >= 0) && ((repeat_wait < 0) || (ground_wait < repeat_wait))) ? ground_wait : repeat_wait;
         waited[0] = (KernelWait){wayland_wire_descriptor(display->wire), KERNEL_POLLIN, 0};
         waited[1] = (KernelWait){system->wake_pipe[0], KERNEL_POLLIN, 0};
         const unsigned int pads = EMBED_CALL(linux_pads_waits, LinuxPadsCfg, .waits = waited + 2);
         const unsigned int pastes = wayland_clipboard_waits(waited + 2u + pads);
-        const int ready = kernel_poll(waited, 2u + pads + pastes, repeat_wait);
+        const int ready = kernel_poll(waited, 2u + pads + pastes, wait);
         if (ready < 0)
         {
             continue;

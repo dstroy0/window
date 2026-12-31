@@ -173,6 +173,8 @@
 #define SYSTEM_WINDOWS 3u
 // the opaque color of a window where the raster does not reach, as the body of X11 makes its window
 #define WAYLAND_BACKGROUND 0xff131331u
+// the most milliseconds that a window waits out of sight for its first picture
+#define WAYLAND_GROUND_MS 2000LL
 // The corners' radius of a top-level window of Windows 11, in pixels at 96 dots an inch, which the scale grows, and
 // the radius at most
 #define SYSTEM_CORNER_RADIUS 8u
@@ -292,6 +294,10 @@ struct WaylandSystem
     int pending_activated;
     int pending_tiled;
     int configured;
+    // Whether the window had a picture. One with none comes in sight on its background at `ground_at`, in milliseconds
+    // of the monotonic clock
+    int pictured;
+    long long ground_at;
     // the window's size in the compositor's units and its scale in 120ths: its size in pixels is their product
     unsigned int logical_width;
     unsigned int logical_height;
@@ -442,6 +448,7 @@ const WaylandSystem *wayland_window_first(void);
 
 void wayland_pool_release(WaylandSystem *system);
 void wayland_commit(WaylandSystem *system);
+int wayland_ground_due(WaylandSystem *system);
 int wayland_output_units(const WaylandOutput *output, WindowArea *area, unsigned int *scale);
 void wayland_extent_read(const WaylandDisplay *display, WaylandExtent *extent);
 unsigned int wayland_scale_found(const WaylandSystem *system, unsigned int fractional);

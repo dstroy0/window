@@ -290,6 +290,7 @@ static void wayland_configured(WaylandSystem *system, embed_u32 serial)
     wayland_sized(system, first);
     if (first)
     {
+        system->ground_at = wayland_now_ms() + WAYLAND_GROUND_MS;
         system->displayed = 1;
         EMBED_CALL(system->events->displayed, CallbackCfgEachDisplayedCfg, .context = system->context, .displayed = 1);
     }

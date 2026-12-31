@@ -173,7 +173,10 @@ static SystemDrag s_drag;
 #define SYSTEM_BUTTON_4 4u
 #define SYSTEM_BUTTON_5 5u
 #define SYSTEM_ICONIC_STATE 3u
+#define SYSTEM_HINT_POSITION 4u
 #define SYSTEM_HINT_MIN_SIZE 16u
+#define SYSTEM_HINT_GRAVITY 512u
+#define SYSTEM_GRAVITY_STATIC 10u
 #define SYSTEM_SIZE_HINTS_WORDS 18u
 // The corners' radius of a top-level window of Windows 11, in pixels at 96 dots an inch, which the screen's scale
 // grows. Windows rounds no corner of a snapped or maximized window ("Geometry in Windows 11", Microsoft
@@ -1738,17 +1741,23 @@ EMBED_INLINE void system_window_init(const SystemX11Ctx *args)
         x11_change_property(display, args->system->window, X11_ATOM_WM_CLASS, X11_ATOM_STRING, 8u, both,
                             2u * (name_length + 1u));
     }
-    // The least size that the window manager drags the window to, as XSetWMNormalHints writes PMinSize. That is the
-    // flags, four words of the old place and size, then the least width and height. A window owned goes no smaller than
-    // it opened, as on Windows
+    // The hints of the place and the least size, as XSetWMNormalHints writes them. That is the flags, four words of the
+    // old place and size, then the least width and height, and the gravity last. A window owned goes no smaller than it
+    // opened, as on Windows.
+    //
+    // A window manager reads the place of the window only where PPosition says that the program chose it. Without that
+    // flag, labwc puts each window in the middle. The place is that of the client. Under the gravity that a window has
+    // by default, the corner of the frame goes there. StaticGravity keeps the client there, and the frame goes outside
+    // it (ICCCM 4.1.2.3)
     const int owned = args->system->owner != EMBED_NULL;
     args->system->least_width = owned ? args->place->width : POSITION_MIN_WIDTH;
     args->system->least_height = owned ? args->place->height : POSITION_MIN_HEIGHT;
     embed_u32 size_hints[SYSTEM_SIZE_HINTS_WORDS];
     memor.set(&(MemoriaCfg){.dst = size_hints, .val = 0, .bytes = EMBED_SIZEOF(size_hints)});
-    size_hints[0] = SYSTEM_HINT_MIN_SIZE;
+    size_hints[0] = SYSTEM_HINT_POSITION | SYSTEM_HINT_MIN_SIZE | SYSTEM_HINT_GRAVITY;
     size_hints[5] = args->system->least_width;
     size_hints[6] = args->system->least_height;
+    size_hints[SYSTEM_SIZE_HINTS_WORDS - 1u] = SYSTEM_GRAVITY_STATIC;
     x11_change_property(display, args->system->window, X11_ATOM_WM_NORMAL_HINTS, X11_ATOM_WM_SIZE_HINTS, 32u,
                         size_hints, SYSTEM_SIZE_HINTS_WORDS);
     // The window shows its own pointer over all of its pixels, and its cursor has no pixels until the first put of that

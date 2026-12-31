@@ -877,6 +877,51 @@ void test_wayland_system_frames(void)
     window_checks_ended();
 }
 
+// a window that gets no picture comes in sight on its background at the end of its wait, and a picture then covers it
+void test_wayland_system_ground(void)
+{
+#if defined(__linux__)
+    WaylandSystem *const system = opened(1);
+    cli_check(wayland_ground_due(system) == -1, "a window with no first size waits for nothing");
+    configured(system, 0u, 0u, XDG_TOPLEVEL_STATE_ACTIVATED, 7u);
+    const int left = wayland_ground_due(system);
+    looked();
+    cli_check((left > 0) && (left <= (int)WAYLAND_GROUND_MS) && !requested(system->surface, WL_SURFACE_ATTACH),
+              "a window waits for its first picture out of sight");
+
+    system->ground_at = 0LL;
+    cli_check(wayland_ground_due(system) == -1, "the wait ends one time");
+    looked();
+    const embed_u32 *attach = request(system->surface, WL_SURFACE_ATTACH, 0u);
+    cli_check((attach != EMBED_NULL) && (s_given_count == 1u) && requested(system->surface, WL_SURFACE_COMMIT) &&
+                  (buffer_pixel(system, s_given[0], (attach != EMBED_NULL) ? attach[0] : 0u, WIDE / 2u, TALL / 2u) ==
+                   WAYLAND_BACKGROUND),
+              "a window with no picture shows its background");
+    (void)wayland_ground_due(system);
+    looked();
+    cli_check(!requested(system->surface, WL_SURFACE_ATTACH), "the background goes one time");
+
+    configured(system, 640u, 360u, XDG_TOPLEVEL_STATE_ACTIVATED, 8u);
+    (void)wayland_ground_due(system);
+    looked();
+    cli_check(requested(system->surface, WL_SURFACE_ATTACH) && (system->frame_width == 640u) &&
+                  (system->frame_height == 360u),
+              "the background takes a new size of the window");
+
+    presented(system, 0x102030u, &(Rect){100, 100, 50, 40});
+    attach = request(system->surface, WL_SURFACE_ATTACH, 0u);
+    cli_check((attach != EMBED_NULL) && (s_given_count == 1u) &&
+                  (buffer_pixel(system, s_given[0], (attach != EMBED_NULL) ? attach[0] : 0u, 300u, 40u) == 0xff102030u),
+              "the first picture goes whole");
+    system->ground_at = 0LL;
+    cli_check(wayland_ground_due(system) == -1, "a window with a picture has no background to show");
+    closed(system);
+#else
+    cli_check(1, "the window is a part of Linux");
+#endif
+    window_checks_ended();
+}
+
 // a compositor with the least parts: whole scales, damage in units, and each scroll an event of its own
 void test_wayland_system_plain(void)
 {
