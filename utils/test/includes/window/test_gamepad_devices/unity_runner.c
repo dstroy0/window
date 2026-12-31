@@ -87,7 +87,7 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
   }
 #endif
   UnityBegin("utils/test/includes/window/test_gamepad_devices/test_gamepad_devices.c");
-  run_test(test_gamepad_devices_checks, "test_gamepad_devices_checks", 232);
+  run_test(test_gamepad_devices_checks, "test_gamepad_devices_checks", 246);
 
   return UNITY_END();
 }

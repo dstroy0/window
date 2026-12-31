@@ -136,11 +136,15 @@ static void macos_pad_matched(void *context, IOReturn result, void *sender, IOHI
     {
         return;
     }
-    char name[GAMEPAD_NAME_BYTES] = {0};
+    char name[GAMEPAD_GIVEN_BYTES] = {0};
     const CFTypeRef product = IOHIDDeviceGetProperty(device, CFSTR(kIOHIDProductKey));
     if ((product != EMBED_NULL) && (CFGetTypeID(product) == CFStringGetTypeID()))
     {
-        (void)CFStringGetCString((CFStringRef)product, name, (CFIndex)EMBED_SIZEOF(name), kCFStringEncodingUTF8);
+        // the name is empty where the device gives one past the longest of USB
+        if (!CFStringGetCString((CFStringRef)product, name, (CFIndex)EMBED_SIZEOF(name), kCFStringEncodingUTF8))
+        {
+            name[0] = '\0';
+        }
     }
     macos_pad_laid(device, &s_pads.staged);
     const unsigned int pad =

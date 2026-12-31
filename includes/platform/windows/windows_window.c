@@ -17,6 +17,7 @@
 #include "base/system_calls/system_calls.h"
 #include "text/messages/messages.h"
 #include "../../window/system.h"
+#include "../../window/text_room.h"
 #include "../../window/window_thread/window_thread_calls.h"
 #include "ascii_persona_bitorum/ascii_persona_bitorum.h"
 #include "memoria_operor/memoria_operor.h"
@@ -1350,12 +1351,14 @@ static System *system_window_init(const SystemWindowsCtx *args)
         mmgr_line_put(args->err_msg, command_line_message("window.class-not-registered"));
         return EMBED_NULL;
     }
-    wchar_t width_title[NAME_MAX_LEN];
-    const int wrote = MultiByteToWideChar(CP_UTF8, 0, args->title, -1, width_title, NAME_MAX_LEN);
-    if (wrote <= 0)
-    {
-        width_title[0] = L'\0';
-    }
+    // A byte of UTF-8 gives one unit of UTF-16 at most. Thus the bytes that fit a room of as many units always convert,
+    // and a title past the room ends after its last whole character
+    wchar_t width_title[PATH_MAX_LEN];
+    const int title_bytes =
+        (int)EMBED_CALL(window_text_room.fits, TextRoomCfg, .text = args->title, .room = PATH_MAX_LEN - 1u);
+    // the call answers 0 for a title of no byte, and the terminator then goes first
+    const int wrote = MultiByteToWideChar(CP_UTF8, 0, args->title, title_bytes, width_title, (int)PATH_MAX_LEN - 1);
+    width_title[(wrote > 0) ? wrote : 0] = L'\0';
     // the place's sides are far inside what an int represents
     system->window = CreateWindowExW(0, s_class, width_title,
                                      WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU,

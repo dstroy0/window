@@ -102,8 +102,8 @@ static void windows_pad_laid(WindowsPadDevice *device)
     (void)EMBED_CALL(gamepads.laid, GamepadsCfg, .elements = device->elements, .count = device->count);
 }
 
-// The name of the product of the device at the path `path` into `name`, as UTF-8. It is empty where the device does
-// not give it
+// The name of the product of the device at the path `path` into `name`, as UTF-8 of at most GAMEPAD_GIVEN_BYTES. It is
+// empty where the device does not give it
 static void windows_pad_named(const char *path, char *name)
 {
     name[0] = '\0';
@@ -113,11 +113,11 @@ static void windows_pad_named(const char *path, char *name)
     {
         return;
     }
-    wchar_t product[GAMEPAD_NAME_BYTES] = {0};
+    wchar_t product[GAMEPAD_GIVEN_UNITS + 1u] = {0};
     if (HidD_GetProductString(file, product, (ULONG)EMBED_SIZEOF(product) - (ULONG)EMBED_SIZEOF(wchar_t)))
     {
         const int wrote =
-            WideCharToMultiByte(CP_UTF8, 0u, product, -1, name, (int)GAMEPAD_NAME_BYTES, EMBED_NULL, EMBED_NULL);
+            WideCharToMultiByte(CP_UTF8, 0u, product, -1, name, (int)GAMEPAD_GIVEN_BYTES, EMBED_NULL, EMBED_NULL);
         name[(wrote > 0) ? (wrote - 1) : 0] = '\0';
     }
     CloseHandle(file);
@@ -156,7 +156,7 @@ static void windows_pad_joined(HANDLE device)
         return;
     }
     windows_pad_laid(staged);
-    char name[GAMEPAD_NAME_BYTES];
+    char name[GAMEPAD_GIVEN_BYTES];
     windows_pad_named(path, name);
     // the vendor, the product and the version of the HID are 16 bits each
     const unsigned int pad = EMBED_CALL(gamepads.joined, GamepadsCfg, .pads = pads, .handle = (embed_address)device,

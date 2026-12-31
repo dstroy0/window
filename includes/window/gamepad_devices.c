@@ -7,6 +7,7 @@
 #include "cellularum_laboro/cellularum_laboro.h"
 #include "gamepad.h"
 #include "memoria_operor/memoria_operor.h"
+#include "text_room.h"
 
 // The mappings of the system: pads of Sony and of Nintendo, which their own reports give and no driver maps. Each
 // line is of the gamecontrollerdb of SDL
@@ -115,9 +116,9 @@ unsigned int gamepads_joined(const GamepadsCfg *args)
     slot->vendor = args->vendor;
     slot->product = args->product;
     slot->version = args->version;
-    const embed_word name = (args->name == EMBED_NULL) ? 0u
-                                                       : EMBED_CALL(cellul.len, CatenaFinitaCfg, .src = args->name,
-                                                                    .cap = GAMEPAD_NAME_BYTES - 1u);
+    // the call answers with at most the bytes of the room, which an embed_word holds
+    const embed_word name =
+        (embed_word)EMBED_CALL(window_text_room.fits, TextRoomCfg, .text = args->name, .room = GAMEPAD_NAME_BYTES - 1u);
     if (name != 0u)
     {
         EMBED_CALL(memor.cpy, MemoriaCfg, .dst = slot->name, .src = args->name, .bytes = name);

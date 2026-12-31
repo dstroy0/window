@@ -73,6 +73,20 @@ static void devices_pads_checked(void)
               "a device that no line names takes the fallback");
     cli_check(EMBED_CALL(gamepads.found, GamepadsCfg, .pads = &s_pads, .handle = 78u) == 1u,
               "a find gives the pad of a handle");
+    // 21 characters of three bytes fill the 63 bytes of a name. An `n` first puts the end inside the last of them
+    char longer[1u + (3u * 40u) + 1u] = "n";
+    for (unsigned int at = 0u; at < 40u; at += 1u)
+    {
+        EMBED_CALL(memor.cpy, MemoriaCfg, .dst = longer + 1u + (3u * at), .src = "\xe2\x82\xac", .bytes = 3u);
+    }
+    longer[1u + (3u * 40u)] = '\0';
+    const unsigned int third = EMBED_CALL(gamepads.joined, GamepadsCfg, .pads = &s_pads, .handle = 79u,
+                                          .vendor = 0x1234u, .product = 0x0002u, .name = longer);
+    cli_check(
+        (third == 2u) &&
+            (EMBED_CALL(cellul.len, CatenaFinitaCfg, .src = s_pads.slots[2].name, .cap = GAMEPAD_NAME_BYTES) == 61u) &&
+            (EMBED_CALL(memor.cmp, MemoriaCfg, .src = s_pads.slots[2].name, .other = longer, .bytes = 61u) == 0),
+        "a name past its room ends after its last whole character");
 
     // The controls of a DualShock 4 in the order of its report. First X, Y, Z and Rz, the hat and fourteen buttons.
     // Then Rx and Ry, and a control of the vendor

@@ -223,6 +223,10 @@ typedef struct
 // for it. Then its vendor, its product, its version and its name, the mapping that serves it, and its raw state. Last,
 // the state of its standard pad, as its last inputs gave it
 #define GAMEPAD_NAME_BYTES 64u
+// The units of UTF-16 of the longest name that USB gives a device, and the bytes that it takes as UTF-8, with its
+// terminator. The body of a system reads a name into that room, and the join then cuts it
+#define GAMEPAD_GIVEN_UNITS 126u
+#define GAMEPAD_GIVEN_BYTES ((3u * GAMEPAD_GIVEN_UNITS) + 1u)
 typedef struct
 {
     unsigned int joined;
@@ -260,7 +264,8 @@ typedef struct GamepadsCfg GamepadsCfg;
 unsigned int gamepads_begun(const GamepadsCfg *args);
 // The device `handle` joined: `vendor`, `product`, `version` and its `name`. The mapping that serves it is the
 // program's, then the system's, then `mapping`, then the fallback. The answer is its pad, or GAMEPADS where no
-// pad is free. The pad goes on as an input
+// pad is free. The pad goes on as an input. A name past its room of GAMEPAD_NAME_BYTES ends there after its last whole
+// character
 unsigned int gamepads_joined(const GamepadsCfg *args);
 // the pad of the device `handle`, or GAMEPADS where none has it
 unsigned int gamepads_found(const GamepadsCfg *args);
