@@ -54,7 +54,8 @@ def declared():
             for name in files:
                 if name.endswith(".h"):
                     with open(os.path.join(at, name), encoding="utf-8", errors="replace") as handle:
-                        names |= set(re.findall(r"\b([a-z]\w+)\s*\(", handle.read()))
+                        # a word before a bracket in a comment declares nothing
+                        names |= set(re.findall(r"\b([a-z]\w+)\s*\(", re.sub(r"//[^\n]*", "", handle.read())))
     return names
 
 

@@ -773,10 +773,14 @@ def coverage_report(root):
     sonar = os.path.join("build", "sonarqube")
     os.makedirs(os.path.join(root, sonar), exist_ok=True)
     gcovr = [sys.executable, "-m", "gcovr", "--root", "."]
+    # A suite can include a source with other words than the library has, as the seals of whole_file.c are. One static
+    # function then starts at two lines, and one line is in two functions. The passes keep each function apart, and the
+    # report gives each line one time, as SonarQube refuses a line that comes again
+    apart = ["--merge-mode-functions", "separate"]
     # gcovr calls a count past 2**32 suspicious, for the counts that GCC's bug 68080 garbles. Threads that update one
     # counter with no atomics garble it. Each coverage build here updates 64-bit counters with atomics. A nested walk
     # of chain_build.c counts 4865724864 for one line. The threshold 0 thus turns the guard off, as gcovr's manual says
-    filters = ["--exclude", "utils/test/", "--exclude", "build/", "--exclude", "deps/mmgr/", "--exclude", "deps/embedded_types/",
+    filters = [*apart, "--exclude", "utils/test/", "--exclude", "build/", "--exclude", "deps/mmgr/", "--exclude", "deps/embedded_types/",
                "--gcov-suspicious-hits-threshold", "0", "-j", str(os.cpu_count() or 1)]
     passes = [("llvm-cov gcov", os.path.join(sonar, "coverage_clang.json"), [folder for folder in coverage_folders(root, target) if os.path.isdir(folder)])]
     gcc_counts = [os.path.join(folder, name) for folder in gcc_counts_folders(root) for name in sorted(os.listdir(folder)) if name.endswith(".gcda")]
@@ -797,7 +801,7 @@ def coverage_report(root):
     if not traces:
         print("coverage: no counts under build/, `cli coverage test` or `run --coverage` writes them", flush=True)
         return 1
-    return subprocess.run([*gcovr, *traces, "--sonarqube", os.path.join(sonar, "coverage.xml"), "--print-summary"], cwd=root, check=False).returncode
+    return subprocess.run([*gcovr, *traces, *apart, "--merge-lines", "--sonarqube", os.path.join(sonar, "coverage.xml"), "--print-summary"], cwd=root, check=False).returncode
 
 
 def show_cases(root, name):

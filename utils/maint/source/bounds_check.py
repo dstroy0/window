@@ -15,9 +15,14 @@
 # text up to the copy's end, its white space left out. A check that bounds a copy comes before it. Thus a change to that
 # text asks for a new read, as a change to the names does.
 #
-# The run ends with 1 in five cases. A copy has no row, or a bounded copy changed since its read. A row matches no
-# copy, or the unread pass their ceiling. Or clang reads a file with an error. --rows prints a row for each copy that
-# has none, to fill in and add.
+# A reason rests on a buffer, a constant, a contract of a header or a check before the copy. Other repositories call the
+# functions of this one, and a reason about the callers in this tree says nothing of them. Thus a reason can name a
+# caller only where the function is static, and where it names no other file. A static function can get its arguments from
+# a public one. Its reason then names the file of the caller, and the second condition refuses it.
+#
+# The run ends with 1 in six cases. A copy has no row, or a bounded copy changed since its read. A row matches no copy,
+# or the unread pass their ceiling. A reason rests on callers that it cannot know. Or clang reads a file with an error.
+# --rows prints a row for each copy that has none, to fill in and add.
 #
 # The compile commands come from utils/maint/engine/clangd_database.py, which needs no build. clang's library comes from
 # the libclang package where pip put it. Else it comes from the newest LLVM of the system.
@@ -44,6 +49,8 @@ UNBOUNDED = re.compile(r"cellul\.len\(\s*&\(CatenaFinitaCfg\)\s*\{[^{}]*\.cap\s*
 HEAD = re.compile(r"^(?:static |EMBED_INLINE )?(?:const )?[A-Za-z_][\w ]*?\**\s*\**(\w+)"
                   r"\((?:const )?[\w ]+\*?\s*\w*\)\s*$", re.M)
 CEILING = re.compile(r"^# unread ceiling: (\d+)$")
+CALLER = re.compile(r"\bcall(?:er|ers|s)\b", re.I)
+SOURCE = re.compile(r"\b(\w+\.c)\b")
 
 
 def squash(text):
@@ -85,11 +92,18 @@ def fields(body):
 
 
 def function_of(text, offset):
-    """the name of the function whose head comes last before `offset`, and where its body starts"""
-    name, start = "", 0
+    """the name of the function whose head comes last before `offset`, where its body starts, and whether it is static"""
+    name, start, static = "", 0, False
     for match in HEAD.finditer(text, 0, offset):
-        name, start = match.group(1), match.end()
-    return name, start
+        # EMBED_INLINE is static inline
+        name, start, static = match.group(1), match.end(), match.group(0).startswith(("static ", "EMBED_INLINE "))
+    return name, start, static
+
+
+def outside(copy, reason):
+    """whether the reason of a copy rests on callers that the tree does not know"""
+    others = set(SOURCE.findall(reason)) - {os.path.basename(copy["path"])}
+    return bool(CALLER.search(reason)) and ((not copy["static"]) or bool(others))
 
 
 def unbounded(bytes_text, body):
@@ -114,14 +128,14 @@ def candidates():
             for name in sorted(names):
                 if not name.endswith(".c"):
                     continue
-                path = os.path.relpath(os.path.join(folder, name), ROOT)
+                path = os.path.relpath(os.path.join(folder, name), ROOT).replace(os.sep, "/")
                 text = open(os.path.join(ROOT, path), encoding="utf-8", errors="replace").read()
                 seen = {}
                 for match in START.finditer(text):
                     copy = fields(balanced(text, match.end()))
                     if not {"dst", "src", "bytes"} <= set(copy):
                         continue
-                    function, start = function_of(text, match.start())
+                    function, start, static = function_of(text, match.start())
                     if not unbounded(copy["bytes"], text[start:match.start()]):
                         continue
                     key = (function, squash(copy["dst"]), squash(copy["src"]))
@@ -131,7 +145,8 @@ def candidates():
                     end = text.find(";", match.end())
                     digest = hashlib.sha256(squash(text[start:end]).encode("utf-8")).hexdigest()[:16]
                     found.append({"path": path, "line": text.count("\n", 0, match.start()) + 1, "function": function,
-                                  "dst": copy["dst"], "src": copy["src"], "order": seen[key], "digest": digest})
+                                  "dst": copy["dst"], "src": copy["src"], "order": seen[key], "digest": digest,
+                                  "static": static})
     return found
 
 
@@ -165,8 +180,8 @@ def database():
     for entry in json.load(open(DATABASE, encoding="utf-8")):
         words = entry.get("arguments") or entry["command"].split()
         path = os.path.normpath(os.path.join(entry["directory"], entry["file"]))
-        flags[os.path.relpath(path, ROOT)] = [word for word in words[1:] if not word.endswith((".c", ".o"))
-                                              and word not in ("-c", "-o")]
+        name = os.path.relpath(path, ROOT).replace(os.sep, "/")
+        flags[name] = [word for word in words[1:] if not word.endswith((".c", ".o")) and word not in ("-c", "-o")]
     return flags
 
 
@@ -271,7 +286,7 @@ def main():
     if errors:
         return 1
     read, ceiling = rows()
-    unlisted, changed, matched = [], [], set()
+    unlisted, changed, resting, matched = [], [], [], set()
     for copy in typed_copies:
         if fits(copy):
             continue
@@ -279,7 +294,9 @@ def main():
             unlisted.append(copy)
             continue
         matched.add(key(copy))
-        verdict, digest, _ = read[key(copy)]
+        verdict, digest, reason = read[key(copy)]
+        if (verdict == "bounded") and outside(copy, reason):
+            resting.append(copy)
         # a bounded row rests on the text before the copy, and a change to that text asks for a new read
         if (verdict == "bounded") and (digest != copy["digest"]):
             changed.append(copy)
@@ -296,13 +313,16 @@ def main():
         if args.rows:
             print("\t".join([copy["path"], copy["function"], copy["dst"], copy["src"], str(copy["order"]),
                              "bounded", copy["digest"], "WHY"]))
+    for copy in resting:
+        print("  a reason that rests on callers: %s:%d %s, %s into %s" % (copy["path"], copy["line"], copy["function"],
+                                                                         copy["src"], copy["dst"]))
     for row in stale:
         print("  stale row, no copy matches it: %s %s %s into %s" % (row[0], row[1], row[3], row[2]))
     if unread > ceiling:
         print("  the unread rows number %d, past their ceiling of %d" % (unread, ceiling))
     elif unread < ceiling:
         print("  the unread rows number %d: lower the ceiling to that" % unread)
-    return 1 if (unlisted or changed or stale or (unread > ceiling)) else 0
+    return 1 if (unlisted or changed or resting or stale or (unread > ceiling)) else 0
 
 
 if __name__ == "__main__":
