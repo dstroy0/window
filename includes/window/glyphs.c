@@ -7,10 +7,10 @@
 // same way, and the text draws through it
 #include "glyphs.h"
 
+#include "../graphics/compositor/contrast.h"
 #include "base/arith/arith.h"
 #include "block.h"
 #include "cellularum_laboro/cellularum_laboro.h"
-#include "graphics/compositor/contrast.h"
 #include "memoria_operor/memoria_operor.h"
 #include "platform/owners.h"
 
