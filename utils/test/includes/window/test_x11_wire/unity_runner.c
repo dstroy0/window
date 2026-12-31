@@ -135,7 +135,7 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
   run_test(test_x11_wire_keys, "test_x11_wire_keys", 944);
   run_test(test_x11_wire_control, "test_x11_wire_control", 1003);
   run_test(test_x11_wire_open, "test_x11_wire_open", 1043);
-  run_test(test_x11_wire_display_names, "test_x11_wire_display_names", 1105);
+  run_test(test_x11_wire_display_names, "test_x11_wire_display_names", 1189);
 
   return UNITY_END();
 }

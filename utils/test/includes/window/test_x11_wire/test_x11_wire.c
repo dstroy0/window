@@ -1102,10 +1102,94 @@ void test_x11_wire_open(void)
     window_checks_ended();
 }
 
+#if defined(__linux__)
+// The port of the display 59000, and the server that closes each connection to it. A network can drop a connection to
+// a closed port and give no refusal. The mirrored network of WSL does so, and the client then waits until the kernel
+// gives up. Thus the suite has a server of its own at the port. `ends` are its sockets, one of each family, and -1 for
+// a family that the host does not have. A connection of such a family ends at once
+#define CLOSER_PORT (6000u + 59000u)
+
+typedef struct
+{
+    int ends[2];
+    int stops;
+    int done;
+} Closer;
+
+static Closer s_closer;
+static Thread s_closer_thread;
+
+static void closer_run(void *context)
+{
+    Closer *const closer = (Closer *)context;
+    while (__atomic_load_n(&closer->stops, __ATOMIC_ACQUIRE) == 0)
+    {
+        // the kernel passes over an end of -1
+        KernelWait waits[2] = {{closer->ends[0], KERNEL_POLLIN, 0}, {closer->ends[1], KERNEL_POLLIN, 0}};
+        (void)kernel_poll(waits, 2u, 5);
+        for (unsigned int at = 0u; at < 2u; at += 1u)
+        {
+            if ((waits[at].revents & KERNEL_POLLIN) != 0)
+            {
+                (void)kernel_close(kernel_accept(closer->ends[at], EMBED_NULL, EMBED_NULL));
+            }
+        }
+    }
+    __atomic_store_n(&closer->done, 1, __ATOMIC_RELEASE);
+}
+
+// a server at `address` of `family`: its socket, or -1
+static int closer_end(int family, const void *address, kernel_socklen length)
+{
+    const int end = kernel_socket(family, KERNEL_SOCK_STREAM, 0);
+    const int on = 1;
+    if (end < 0)
+    {
+        return -1;
+    }
+    (void)kernel_setsockopt(end, KERNEL_SOL_SOCKET, KERNEL_SO_REUSEADDR, &on, EMBED_SIZEOF(on));
+    if ((kernel_bind(end, address, length) != 0) || (kernel_listen(end, 16) != 0))
+    {
+        (void)kernel_close(end);
+        return -1;
+    }
+    return end;
+}
+
+static void closer_begun(void)
+{
+    KernelAddressIp four = {.sin_family = KERNEL_AF_INET, .sin_port = kernel_htons((unsigned short)CLOSER_PORT)};
+    four.sin_addr.s_addr = kernel_htonl(0x7f000001u);
+    KernelAddressIp6 six = {.sin6_family = KERNEL_AF_INET6, .sin6_port = kernel_htons((unsigned short)CLOSER_PORT)};
+    six.sin6_addr[15] = 1u;
+    s_closer = (Closer){.ends = {closer_end(KERNEL_AF_INET, &four, EMBED_SIZEOF(four)),
+                                 closer_end(KERNEL_AF_INET6, &six, EMBED_SIZEOF(six))}};
+    cli_check(s_closer.ends[0] >= 0, "the server of the port listens");
+    s_closer_thread = (Thread){.run = closer_run, .context = &s_closer};
+    cli_check(EMBED_CALL(thread_internal.thread_start, ThreadCtx, .thread = &s_closer_thread), "the server starts");
+}
+
+static void closer_ended(void)
+{
+    __atomic_store_n(&s_closer.stops, 1, __ATOMIC_RELEASE);
+    while (__atomic_load_n(&s_closer.done, __ATOMIC_ACQUIRE) == 0)
+    {
+        (void)kernel_poll(EMBED_NULL, 0u, 1);
+    }
+    for (unsigned int at = 0u; at < 2u; at += 1u)
+    {
+        if (s_closer.ends[at] >= 0)
+        {
+            (void)kernel_close(s_closer.ends[at]);
+        }
+    }
+}
+#endif
+
 void test_x11_wire_display_names(void)
 {
 #if defined(__linux__)
-    // No server is at these. A name with no display in it opens no socket, and the others are the loopback alone
+    // No display answers at these. A name with no display in it opens no socket, and the others are the loopback alone
     static const char *const s_names[] = {"",
                                           "none",
                                           "/no/such/socket",
@@ -1128,11 +1212,13 @@ void test_x11_wire_display_names(void)
                                           "[0:0:0:0:0:0:0:1]:59000",
                                           "[::ffff:127.0.0.1]:59000",
                                           "[::FFFF:7f00:1]:59000"};
+    closer_begun();
     for (unsigned int at = 0u; at < (EMBED_SIZEOF(s_names) / EMBED_SIZEOF(s_names[0])); at += 1u)
     {
         (void)kernel_setenv("DISPLAY", s_names[at]);
         cli_check(x11_wire_open() == EMBED_NULL, s_names[at]);
     }
+    closer_ended();
 #else
     cli_check(1, "the client is a part of Linux");
 #endif
