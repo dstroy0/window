@@ -8,10 +8,11 @@
 #include "glyphs.h"
 
 #include "base/arith/arith.h"
-#include "platform/owners.h"
 #include "block.h"
 #include "cellularum_laboro/cellularum_laboro.h"
+#include "graphics/compositor/contrast.h"
 #include "memoria_operor/memoria_operor.h"
+#include "platform/owners.h"
 
 #include "text/utf8/utf8.h"
 
@@ -542,22 +543,18 @@ EMBED_INLINE float glyphs_darkening(const GlyphsCtx *args)
     return DARKEN_MAX + ((DARKEN_MIN - DARKEN_MAX) * along);
 }
 
-// the coverage, lifted through the gamma of the blend. The code raises each share of 255 to one over TEXT_GAMMA,
-// in a table made once. That brings the partly covered edge pixels of a stroke up toward its whole pixels. The text
-// then reads crisper and bolder
-static unsigned char s_lifted[256];
+// the coverage, lifted through the gamma of the blend. The code raises each share of 255 to one over the gamma of the
+// text, in a table made once. That brings the partly covered edge pixels of a stroke up toward its whole pixels. The
+// text then reads crisper and bolder
+static unsigned char s_lifted[CONTRAST_BYTES];
 static int s_lifted_created;
 
 EMBED_INLINE unsigned int glyphs_lift(const GlyphsCtx *args)
 {
     if (!s_lifted_created)
     {
-        for (unsigned int at = 0u; at < 256u; at += 1u)
-        {
-            // a share from 0 to 1 raised and scaled to 255, rounded, is a byte
-            s_lifted[at] = (unsigned char)((arith_pow_f32((float)at / 255.0f, 1.0f / TEXT_GAMMA) * 255.0f) + 0.5f);
-        }
-        s_lifted_created = 1;
+        s_lifted_created = EMBED_CALL(contrast_table_made, ContrastCfg, .bytes = s_lifted, .over = TEXT_GAMMA_OVER,
+                                      .under = TEXT_GAMMA_UNDER);
     }
     return s_lifted[args->cover & 0xffu];
 }

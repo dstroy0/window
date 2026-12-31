@@ -5,6 +5,7 @@
 // room lets the page drawn from least recently go, unless a range keeps it. The contrast tables lift a byte of coverage
 // more where the text's brightness is near its ground's
 #include "atlas_internal.h"
+#include "contrast.h"
 #include "skyline.h"
 
 #include "base/arith/arith.h"
@@ -16,8 +17,9 @@
 #define ATLAS_GUTTER 1u
 
 // the gamma that each contrast band lifts coverage through, the band of the most contrast first. That band lifts text
-// as the text gamma of the window lifts it. Each band of less contrast lifts it more
-static const float s_band_gamma[COMPOSITOR_BANDS] = {1.4f, 1.6f, 1.8f, 2.0f};
+// as the text gamma of the window lifts it. Each band of less contrast lifts it more. The gammas are 1.4, 1.6, 1.8 and
+// 2, each a fraction
+static const unsigned int s_band_gamma[COMPOSITOR_BANDS][2] = {{7u, 5u}, {8u, 5u}, {9u, 5u}, {2u, 1u}};
 
 typedef struct
 {
@@ -98,12 +100,8 @@ unsigned char *compositor_atlas_place(Compositor *compositor, unsigned char *pla
     compositor->stamp = 0u;
     for (embed_u32 band = 0u; band < COMPOSITOR_BANDS; band += 1u)
     {
-        for (embed_u32 at = 0u; at < 256u; at += 1u)
-        {
-            const float lifted = arith_pow_f32((float)at / 255.0f, 1.0f / s_band_gamma[band]);
-            // a share from 0 to 1 is a byte once scaled
-            compositor->contrast[band][at] = (unsigned char)((lifted * 255.0f) + 0.5f);
-        }
+        (void)EMBED_CALL(contrast_table_made, ContrastCfg, .bytes = compositor->contrast[band],
+                         .over = s_band_gamma[band][0], .under = s_band_gamma[band][1]);
     }
     return place;
 }

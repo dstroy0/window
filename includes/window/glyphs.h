@@ -59,7 +59,9 @@ typedef struct GlyphsPenCfg GlyphsPenCfg;
 #define DARKEN_MIN 0.06f
 #define DARKEN_SMALL 12u
 #define DARKEN_LARGE 32u
-#define TEXT_GAMMA 1.4f
+// the gamma of the text is 1.4, as a fraction
+#define TEXT_GAMMA_OVER 7u
+#define TEXT_GAMMA_UNDER 5u
 
 // A cache entry. It holds whether it is in use, and its key: the face, the glyph and the pixel size. It holds the
 // advance of the glyph in pixels. It holds the coverage mask in a cell of its own, EMBED_NULL where the glyph has no

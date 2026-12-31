@@ -766,9 +766,9 @@ int compositor_sprite(const CompositorSpriteCfg *args);
 // passes 32767 pixels. It is 0 for a shadow part that a region refuses
 int compositor_capsule(const CompositorCapsuleCfg *args);
 // `count` pixels of the capsule from `from_x`, `from_y` to `to_x`, `to_y` with the radius `radius` into `pixels`. The
-// middle of the first pixel is at x, y, and the next pixels go across. Each pixel is `color` times its share. The call
-// does four at a time in a vector where the target has one. The scalar form does one at a time and gives the same
-// pixels
+// middle of the first pixel is at x, y, and the next pixels go across. Each pixel is `color` times its share. Each
+// place goes to the nearest 1/65536 of a pixel, and the math from there on is in whole numbers. The two calls give the
+// same pixels
 void compositor_capsule_row(const CompositorCapsuleRowCfg *args);
 void compositor_capsule_row_scalar(const CompositorCapsuleRowCfg *args);
 // The lights over `surface` set to the `count` of `lights`, with the light `ambient` from no place. Each tile of each

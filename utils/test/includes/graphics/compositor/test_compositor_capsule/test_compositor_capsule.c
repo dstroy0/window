@@ -4,9 +4,9 @@
 // radius whole, and a pixel at its edge by the share that its distance gives. Its round ends reach past its ends. A
 // line of no length is a disc. A slant line goes from its top end to its bottom end, at the right or at the left.
 //
-// The vector row gives the pixels of the scalar row. The same capsule again marks no tile, and a capsule that moves
-// marks its tiles. A radius below 0 records nothing, and a box with a side past 32767 pixels
-// records nothing
+// Each share of a row meets its definition, by the squares of the distances alone. The two rows give the same pixels.
+// The same capsule again marks no tile, and a capsule that moves marks its tiles. A radius below 0 records nothing, and
+// a box with a side past 32767 pixels records nothing
 #include "../../../window_check.h"
 #include "graphics/compositor/compositor.h"
 
@@ -112,7 +112,83 @@ static void rows_checked(void)
             }
         }
     }
-    cli_check(same, "the vector row gives the pixels of the scalar row");
+    cli_check(same, "the two rows give the same pixels");
+}
+
+__extension__ typedef __int128 Wide;
+
+// 1 where the middle of a pixel at `x`, `y` lies at most `most` from the line from 0, 0 to `way_x`, `way_y`, all in
+// 1/65536 of a pixel
+static int lies_within(long long x, long long y, long long way_x, long long way_y, long long most)
+{
+    if (most < 0)
+    {
+        return 0;
+    }
+    const Wide along = ((Wide)x * way_x) + ((Wide)y * way_y);
+    const Wide length = ((Wide)way_x * way_x) + ((Wide)way_y * way_y);
+    const Wide square = (Wide)most * most;
+    if ((along > 0) && (along < length))
+    {
+        const Wide cross = ((Wide)x * way_y) - ((Wide)y * way_x);
+        return (cross * cross) <= (square * length);
+    }
+    const Wide end_x = (along <= 0) ? x : ((Wide)x - way_x);
+    const Wide end_y = (along <= 0) ? y : ((Wide)y - way_y);
+    return ((end_x * end_x) + (end_y * end_y)) <= square;
+}
+
+// a whole number from 0 to `below` less one, from the state of a generator
+static int drawn(unsigned int *state, unsigned int below)
+{
+    *state = (*state * 1664525u) + 1013904223u;
+    // the product over 2^32 is below `below`, which an int holds
+    return (int)(((embed_u64)*state * below) >> 32u);
+}
+
+// The share s of a pixel is the greatest one whose threshold holds its distance. The threshold is the radius and half
+// a pixel, less (2 s - 1) / 512 of a pixel. The red of the row is the share of 256 of 255, cut to a byte
+static void shares_checked(void)
+{
+    unsigned int state = 5u;
+    unsigned int wrong = 0u;
+    unsigned int between = 0u;
+    for (unsigned int at = 0u; at < 400u; at += 1u)
+    {
+        // each place is a multiple of 1/4096 of a pixel inside 64 pixels, which a float holds
+        int place[5];
+        for (unsigned int part = 0u; part < 4u; part += 1u)
+        {
+            place[part] = drawn(&state, 64u * 4096u) * 16;
+        }
+        // a thin capsule, one of a few pixels, and now and then a disc
+        place[4] = drawn(&state, ((at % 3u) == 0u) ? 2048u : 32768u) * 16;
+        if ((at % 16u) == 0u)
+        {
+            place[2] = place[0];
+            place[3] = place[1];
+        }
+        const int row = drawn(&state, 64u);
+        EMBED_CALL(compositor_capsule_table.row, CompositorCapsuleRowCfg, .pixels = s_row, .count = TEST_ROW, .x = 0.5f,
+                   .y = (float)row + 0.5f, .from_x = (float)place[0] / 65536.0f, .from_y = (float)place[1] / 65536.0f,
+                   .to_x = (float)place[2] / 65536.0f, .to_y = (float)place[3] / 65536.0f,
+                   .radius = (float)place[4] / 65536.0f, .color = TEST_RED);
+        for (unsigned int column = 0u; column < TEST_ROW; column += 1u)
+        {
+            const long long x = ((long long)column * 65536LL) + 32768LL - place[0];
+            const long long y = ((long long)row * 65536LL) + 32768LL - place[1];
+            unsigned int share = 0u;
+            while ((share < 256u) && lies_within(x, y, (long long)place[2] - place[0], (long long)place[3] - place[1],
+                                                 (long long)place[4] + 32768LL - (((2LL * share) + 1LL) * 128LL)))
+            {
+                share += 1u;
+            }
+            wrong += (red_of(s_row[column]) != ((255u * share) >> 8u)) ? 1u : 0u;
+            between += ((share > 0u) && (share < 256u)) ? 1u : 0u;
+        }
+    }
+    cli_check((wrong == 0u) && (between > 100u),
+              "each share of a row is the greatest whose threshold holds its distance");
 }
 
 static void refusals_checked(void)
@@ -146,6 +222,7 @@ void test_compositor_capsule_checks(void)
     disc_checked();
     slant_checked();
     rows_checked();
+    shares_checked();
     refusals_checked();
     window_checks_ended();
 }
