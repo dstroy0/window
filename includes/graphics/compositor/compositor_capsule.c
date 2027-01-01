@@ -229,9 +229,8 @@ EMBED_INLINE CompositorBytes capsule_covered(embed_u32 color, CapsuleInts shares
     return __builtin_convertvector((channels * spread) >> (unsigned short)8u, CompositorBytes);
 }
 
-// The four pixels of a run from its pixel `made` on. The run starts at the pixel `at` of the row. The answer is 1 where
-// the four are whole
-EMBED_INLINE int capsule_four(const CapsuleRow *row, const CapsuleRun *run, embed_u32 at, embed_u32 made)
+// The shares of four pixels of a run from its pixel `made` on. The run starts at the pixel `at` of the row
+EMBED_INLINE CapsuleInts capsule_shares(const CapsuleRow *row, const CapsuleRun *run, embed_u32 at, embed_u32 made)
 {
     const CapsuleLine *const line = row->line;
     const CapsuleFloats steps = {0.0f, 1.0f, 2.0f, 3.0f};
@@ -253,7 +252,7 @@ EMBED_INLINE int capsule_four(const CapsuleRow *row, const CapsuleRun *run, embe
     CapsuleInts shares = __builtin_convertvector(held, CapsuleInts);
     const CapsuleFloats rest = held - __builtin_convertvector(shares, CapsuleFloats);
     const CapsuleInts near = (rest < low) | (rest > high);
-    // a float beside the edge of a share is the one case that the lanes do not decide
+    // the lanes do not decide a float beside the edge of a share
     const embed_u32 checked = ((near[0] | near[1] | near[2] | near[3]) != 0) ? 4u : 0u;
     for (embed_u32 lane = 0u; lane < checked; lane += 1u)
     {
@@ -262,6 +261,14 @@ EMBED_INLINE int capsule_four(const CapsuleRow *row, const CapsuleRun *run, embe
                            ? (embed_i32)capsule_share_checked(row, at + made + lane, (embed_u32)shares[lane])
                            : shares[lane];
     }
+    return shares;
+}
+
+// The four pixels of a run from its pixel `made` on. The run starts at the pixel `at` of the row. The answer is 1 where
+// the four are whole
+EMBED_INLINE int capsule_four(const CapsuleRow *row, const CapsuleRun *run, embed_u32 at, embed_u32 made)
+{
+    const CapsuleInts shares = capsule_shares(row, run, at, made);
     const CompositorBytes pixels = capsule_covered(row->color, shares);
     __builtin_memcpy(row->pixels + at + made, &pixels, EMBED_SIZEOF(pixels));
     // the shares are 256 at most, and the four are whole where their sum is
@@ -368,9 +375,7 @@ static void capsule_solid(const CompositorPlace *place, embed_u32 from, embed_u3
     embed_u64 *const deep = place->deep + from;
     for (embed_u32 at = 0u; at < count; at += 1u)
     {
-        // the top bit of each 16 bits is 1 where they are not 0
-        const embed_u64 some = deep[at] | ((deep[at] & 0x7fff7fff7fff7fffULL) + 0x7fff7fff7fff7fffULL);
-        deep[at] = lifted + ((some >> 15u) & 0x0001000100010001ULL);
+        deep[at] = lifted + compositor_deep_left(deep[at]);
     }
 }
 
@@ -448,6 +453,30 @@ static int capsule_span(const CapsuleLine *line, embed_i64 y, embed_i32 span[2])
     return 1;
 }
 
+#if CAPSULE_VECTOR
+// The row `row` over the deep pixels `deep`, four pixels at a time. Its first pixel is a column of the tile that is a
+// multiple of four, and so is its count. Thus no four passes the row of the tile. A pixel past the capsule has a share
+// of 0, and the blend of it keeps the deep pixel as it is
+static void capsule_row_deep(const CapsuleRow *row, embed_u64 *deep)
+{
+    const CapsuleRun run = capsule_run(row, 0u);
+    for (embed_u32 at = 0u; at < row->count; at += 4u)
+    {
+        const CompositorBytes pixels = capsule_covered(row->color, capsule_shares(row, &run, 0u, at));
+        CompositorDeeps low;
+        CompositorDeeps high;
+        __builtin_memcpy(&low, deep + at, EMBED_SIZEOF(low));
+        __builtin_memcpy(&high, deep + at + 2u, EMBED_SIZEOF(high));
+        low = compositor_deep_two(low, __builtin_shufflevector(pixels, pixels, 0, 1, 2, 3, 4, 5, 6, 7),
+                                  COMPOSITOR_NORMAL);
+        high = compositor_deep_two(high, __builtin_shufflevector(pixels, pixels, 8, 9, 10, 11, 12, 13, 14, 15),
+                                   COMPOSITOR_NORMAL);
+        __builtin_memcpy(deep + at, &low, EMBED_SIZEOF(low));
+        __builtin_memcpy(deep + at + 2u, &high, EMBED_SIZEOF(high));
+    }
+}
+#endif
+
 void compositor_capsule_draw(const CompositorDrawCfg *args)
 {
     const CompositorCommand *const command = args->command;
@@ -461,6 +490,10 @@ void compositor_capsule_draw(const CompositorDrawCfg *args)
     const embed_i64 to[2] = {turned ? left : right, (embed_i64)command->y + command->height - inset};
     const CapsuleLine line = capsule_line(from, to, radius);
     embed_u32 colors[COMPOSITOR_TILE];
+#if CAPSULE_VECTOR
+    // a row of a deep tile is a tile wide, also where the surface ends before it does
+    const int fours = (args->deep != EMBED_NULL) && (args->stride == COMPOSITOR_TILE) && (line.edge < 0.5f);
+#endif
     for (embed_i32 row = args->top; row <= args->bottom; row += 1)
     {
         const embed_i64 y = ((embed_i64)row * CAPSULE_PIXEL) + CAPSULE_HALF;
@@ -475,6 +508,22 @@ void compositor_capsule_draw(const CompositorDrawCfg *args)
         {
             continue;
         }
+#if CAPSULE_VECTOR
+        if (fours)
+        {
+            // the part lies inside the tile: no column here is negative, and each is below COMPOSITOR_TILE
+            const embed_u32 from_four = (embed_u32)(first - args->rect.x) & ~3u;
+            const embed_u32 past_four = ((embed_u32)(last - args->rect.x) & ~3u) + 4u;
+            const embed_i32 column = args->rect.x + (embed_i32)from_four;
+            capsule_row_deep(&(CapsuleRow){.line = &line,
+                                           .x = ((embed_i64)column * CAPSULE_PIXEL) + CAPSULE_HALF,
+                                           .y = y,
+                                           .count = past_four - from_four,
+                                           .color = command->color},
+                             compositor_place(args, column, row).deep);
+            continue;
+        }
+#endif
         // the part lies inside the tile: its row is a tile's at most, and no place here is negative
         const embed_u32 count = (embed_u32)(last - first + 1);
         embed_u32 core[2];

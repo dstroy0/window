@@ -40,6 +40,7 @@ typedef struct
     embed_i32 right;
     embed_i32 bottom;
     CompositorRect rect;
+    int bare;
 } CompositorCtx;
 
 // the cells of a surface's grid at the widest and tallest the limits allow, and the words of one set of its bits
@@ -143,6 +144,7 @@ embed_u64 compositor_bytes(const CompositorLimitsCfg *args)
     }
     return COMPOSITOR_ALIGN +
            COMPOSITOR_ALIGNED((embed_u64)args->tiles_max * COMPOSITOR_TILE_PIXELS * EMBED_SIZEOF(embed_u32)) +
+           COMPOSITOR_ALIGNED((embed_u64)args->tiles_max) +
            COMPOSITOR_ALIGNED((embed_u64)args->tiles_max * EMBED_SIZEOF(embed_u16)) + atlas +
            (compositor_surfaces(args) * EMBED_CALL(compositor_surface_bytes, CompositorCtx, .limits = args)) +
            compositor_made_bytes(args) + (compositor_lanes(args) * compositor_tile_bytes(args)) +
@@ -190,6 +192,9 @@ int compositor_init(const CompositorInitCfg *args)
                                                      ~(embed_word)(COMPOSITOR_ALIGN - 1ULL));
     compositor->pool = (embed_u32 *)(void *)place;
     place += COMPOSITOR_ALIGNED((embed_u64)limits->tiles_max * COMPOSITOR_TILE_PIXELS * EMBED_SIZEOF(embed_u32));
+    compositor->pool_look = place;
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = compositor->pool_look, .val = 0, .bytes = limits->tiles_max);
+    place += COMPOSITOR_ALIGNED((embed_u64)limits->tiles_max);
     compositor->free_tiles = (embed_u16 *)(void *)place;
     place += COMPOSITOR_ALIGNED((embed_u64)limits->tiles_max * EMBED_SIZEOF(embed_u16));
     for (embed_u32 at = 0u; at < limits->tiles_max; at += 1u)
@@ -1415,10 +1420,49 @@ EMBED_INLINE void compositor_layer_draw(const CompositorCtx *args)
     }
 }
 
+// what all pixels of a pool tile are: some of each, all clear, or all opaque
+#define COMPOSITOR_LOOK_MIXED 0u
+#define COMPOSITOR_LOOK_CLEAR 1u
+#define COMPOSITOR_LOOK_OPAQUE 2u
+
+// What all pixels of the pool tile `tile` are, in the part of it that the surface has
+static unsigned char compositor_tile_look(const embed_u32 *tile, const CompositorRect *rect)
+{
+    embed_u32 some = 0u;
+    embed_u32 every = 0xffffffffu;
+    // a tile has a width and a height, and neither is negative
+    for (embed_u32 row = 0u; row < (embed_u32)rect->height; row += 1u)
+    {
+        const embed_u32 *const line = tile + ((embed_u64)row * COMPOSITOR_TILE);
+        for (embed_u32 at = 0u; at < (embed_u32)rect->width; at += 1u)
+        {
+            some |= line[at];
+            every &= line[at];
+        }
+    }
+    return ((every >> 24u) == 255u) ? COMPOSITOR_LOOK_OPAQUE
+                                    : ((some == 0u) ? COMPOSITOR_LOOK_CLEAR : COMPOSITOR_LOOK_MIXED);
+}
+
+// Whether the layer `layer` of `surface` is a kept one, with an opaque pool tile at `cell` that it does not draw again.
+// Nothing below the tile then shows
+static int compositor_layer_opaque(const Compositor *compositor, const CompositorSurface *surface, embed_u32 layer,
+                                   embed_u32 cell)
+{
+    if ((layer >= COMPOSITOR_LAYERS) || ((((surface->retained & ~surface->lamp_layers) >> layer) & 1u) == 0u))
+    {
+        return 0;
+    }
+    const embed_u16 slot = surface->layer[layer].slots[cell];
+    return (slot != COMPOSITOR_NONE) && (((surface->layer[layer].dirty[cell >> 6u] >> (cell & 63u)) & 1u) == 0u) &&
+           (compositor->pool_look[slot] == COMPOSITOR_LOOK_OPAQUE);
+}
+
 // The tile `cell` of the kept layer. Where the layer marked the tile, the code draws its pool tile again from the
 // commands of the layer. The layer sums in deep pixels, and it rounds to the bytes of the pool tile once. The code then
-// puts them over the tile. A layer with no tile left in the pool rounds in the same way, row by row, and thus it gives
-// the same pixels
+// puts them over the tile. Where `bare` is 1, the pool tile is opaque and nothing lies below it. Its pixels then go
+// straight into the deep ones. A layer with no tile left in the pool rounds in the same way, row by row, and thus it
+// gives the same pixels
 EMBED_INLINE void compositor_retained_compose(const CompositorCtx *args)
 {
     Compositor *const compositor = args->compositor;
@@ -1438,6 +1482,12 @@ EMBED_INLINE void compositor_retained_compose(const CompositorCtx *args)
     if (drawn && pooled)
     {
         compositor_deep_row_rounded(summed, tile, COMPOSITOR_TILE_PIXELS);
+        compositor->pool_look[slot] = compositor_tile_look(tile, &args->rect);
+    }
+    // a blend of clear pixels keeps each pixel below them as it is
+    if (pooled && (compositor->pool_look[slot] == COMPOSITOR_LOOK_CLEAR))
+    {
+        return;
     }
     embed_u32 rounded[COMPOSITOR_TILE];
     // a tile has a width and a height, and neither is negative
@@ -1445,6 +1495,11 @@ EMBED_INLINE void compositor_retained_compose(const CompositorCtx *args)
     for (embed_u32 row = 0u; row < (embed_u32)args->rect.height; row += 1u)
     {
         const embed_u64 line = (embed_u64)row * COMPOSITOR_TILE;
+        if (args->bare)
+        {
+            compositor_deep_opaque(args->deep + line, tile + line, compositor_deep(args->surface_read->clear), width);
+            continue;
+        }
         if (!pooled)
         {
             compositor_deep_row_rounded(summed + line, rounded, width);
@@ -1516,9 +1571,10 @@ static void compositor_cell_made(const CompositorCtx *args)
     {
         lowest += 1u;
     }
-    const int hidden = (lowest < COMPOSITOR_LAYERS) &&
-                       ((((surface->lamp_layers | surface->retained) >> lowest) & 1u) == 0u) &&
-                       (compositor_layer_hidden(&surface->layer[lowest], args->lane, &rect) != 0u);
+    const int kept = compositor_layer_opaque(compositor, surface, lowest, args->cell);
+    const int hidden = kept || ((lowest < COMPOSITOR_LAYERS) &&
+                                ((((surface->lamp_layers | surface->retained) >> lowest) & 1u) == 0u) &&
+                                (compositor_layer_hidden(&surface->layer[lowest], args->lane, &rect) != 0u));
     const embed_u64 clear = compositor_deep(surface->clear);
     for (embed_u32 at = 0u; (at < COMPOSITOR_TILE_PIXELS) && !hidden; at += 1u)
     {
@@ -1542,7 +1598,8 @@ static void compositor_cell_made(const CompositorCtx *args)
         if ((surface->retained >> at) & 1u)
         {
             EMBED_CALL(compositor_retained_compose, CompositorCtx, .compositor = compositor, .surface_read = surface,
-                       .layer = layer, .lane = args->lane, .cell = args->cell, .deep = deep, .rect = rect);
+                       .layer = layer, .lane = args->lane, .cell = args->cell, .deep = deep, .rect = rect,
+                       .bare = kept && (at == lowest));
         }
         else
         {

@@ -13,6 +13,8 @@ extern void tearDown(void);
 extern void test_many_layers_stay_near_the_exact_sum(void);
 extern void test_a_deep_pixel_rounds_to_the_nearest_byte(void);
 extern void test_a_fill_hides_all_below_it(void);
+extern void test_a_kept_tile_gives_the_pixels_of_its_commands(void);
+extern void test_opaque_pixels_lie_as_their_blend(void);
 
 
 /*=======Mock Management=====*/
@@ -88,15 +90,21 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
       UNITY_PRINT_EOL();
       UnityPrint("  test_a_fill_hides_all_below_it");
       UNITY_PRINT_EOL();
+      UnityPrint("  test_a_kept_tile_gives_the_pixels_of_its_commands");
+      UNITY_PRINT_EOL();
+      UnityPrint("  test_opaque_pixels_lie_as_their_blend");
+      UNITY_PRINT_EOL();
       return 0;
     }
     return parse_status;
   }
 #endif
   UnityBegin("utils/test/includes/graphics/compositor/test_compositor_deep/test_compositor_deep.c");
-  run_test(test_many_layers_stay_near_the_exact_sum, "test_many_layers_stay_near_the_exact_sum", 77);
-  run_test(test_a_deep_pixel_rounds_to_the_nearest_byte, "test_a_deep_pixel_rounds_to_the_nearest_byte", 126);
-  run_test(test_a_fill_hides_all_below_it, "test_a_fill_hides_all_below_it", 184);
+  run_test(test_many_layers_stay_near_the_exact_sum, "test_many_layers_stay_near_the_exact_sum", 78);
+  run_test(test_a_deep_pixel_rounds_to_the_nearest_byte, "test_a_deep_pixel_rounds_to_the_nearest_byte", 127);
+  run_test(test_a_fill_hides_all_below_it, "test_a_fill_hides_all_below_it", 185);
+  run_test(test_a_kept_tile_gives_the_pixels_of_its_commands, "test_a_kept_tile_gives_the_pixels_of_its_commands", 246);
+  run_test(test_opaque_pixels_lie_as_their_blend, "test_opaque_pixels_lie_as_their_blend", 272);
 
   return UNITY_END();
 }

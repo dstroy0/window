@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // test_compositor_deep.c: the check of the deep pixels, in which a tile sums its layers. Many half clear layers stay
 // near the exact sum in each blend mode, and a row of any length gives the pixels of its parts. A sum past 255 rounds
-// to 255. A fill that hides a tile gives the same pixels with and without the layers below it
+// to 255. A fill that hides a tile gives the same pixels with and without the layers below it. A kept layer gives the
+// same pixels from its pool tiles as from its commands
 #include "../../../window_check.h"
 #include "base/arith/arith.h"
 #include "graphics/compositor/compositor.h"
@@ -197,5 +198,96 @@ void test_a_fill_hides_all_below_it(void)
         apart += (s_pixels[0][at] != s_pixels[1][at]) ? 1u : 0u;
     }
     cli_check((apart == 0u) && (s_pixels[0][0] == 0xff556677u), "a fill of a whole tile hides what lies below it");
+    window_checks_ended();
+}
+
+// The kept layer 0 with a fill for each tile: an opaque one, a half clear one, and one that covers a part of its tile.
+// The last tile stays empty
+static void kept_recorded(void)
+{
+    static const embed_i32 s_places[3][4] = {{0, 0, 64, 64}, {64, 0, 32, 64}, {10, 70, 30, 20}};
+    static const embed_u32 s_colors[3] = {0xff81027fu, 0x80402010u, 0xff0a0b0cu};
+    EMBED_CALL(compositor_compositor_record.begin, CompositorLayerCfg, .compositor = &s_compositor, .surface = 0u,
+               .layer = 0u);
+    for (unsigned int at = 0u; at < 3u; at += 1u)
+    {
+        (void)EMBED_CALL(compositor_compositor_record.fill, CompositorFillCfg, .compositor = &s_compositor,
+                         .surface = 0u, .layer = 0u, .x = COMPOSITOR_FIXED(s_places[at][0]),
+                         .y = COMPOSITOR_FIXED(s_places[at][1]), .width = COMPOSITOR_FIXED(s_places[at][2]),
+                         .height = COMPOSITOR_FIXED(s_places[at][3]), .color = s_colors[at]);
+    }
+    (void)EMBED_CALL(compositor_compositor_record.end, CompositorLayerCfg, .compositor = &s_compositor, .surface = 0u,
+                     .layer = 0u);
+}
+
+// The surface composed whole into `pixels`, with many thin layers in the layer 1 over the kept layer. The sum of thin
+// layers shows a step of a deep pixel
+static int kept_composed(embed_u32 *pixels)
+{
+    EMBED_CALL(compositor_compositor_record.begin, CompositorLayerCfg, .compositor = &s_compositor, .surface = 0u,
+               .layer = 1u);
+    for (unsigned int at = 0u; at < 20u; at += 1u)
+    {
+        // each channel is below the alpha of its color
+        (void)EMBED_CALL(compositor_compositor_record.fill, CompositorFillCfg, .compositor = &s_compositor,
+                         .surface = 0u, .layer = 1u, .x = COMPOSITOR_FIXED((embed_i32)at * 3), .y = 0,
+                         .width = COMPOSITOR_FIXED(HIDE_SIDE), .height = COMPOSITOR_FIXED(HIDE_SIDE),
+                         .color = 0x20000000u + (at * 0x00010001u));
+    }
+    (void)EMBED_CALL(compositor_compositor_record.end, CompositorLayerCfg, .compositor = &s_compositor, .surface = 0u,
+                     .layer = 1u);
+    EMBED_CALL(compositor_compositor.damage, CompositorDamageCfg, .compositor = &s_compositor, .surface = 0u,
+               .rect = {0, 0, (embed_i32)HIDE_SIDE, (embed_i32)HIDE_SIDE});
+    Raster raster = {HIDE_SIDE, HIDE_SIDE, pixels, EMBED_NULL, 0ULL, 0ULL, {0, 0, 0, 0}};
+    return EMBED_CALL(compositor_compositor.compose, CompositorComposeCfg, .compositor = &s_compositor, .surface = 0u,
+                      .raster = &raster) == 4u;
+}
+
+void test_a_kept_tile_gives_the_pixels_of_its_commands(void)
+{
+    const CompositorLimitsCfg limits = {HIDE_SIDE, HIDE_SIDE, 64u, 4u, 32u, 64u, 2u, 64u, 64u};
+    static const embed_u32 s_clears[3] = {0xff00ff00u, 0u, 0xff102030u};
+    unsigned int apart = 0u;
+    int composed = 1;
+    for (unsigned int turn = 0u; turn < 3u; turn += 1u)
+    {
+        composed = composed &&
+                   EMBED_CALL(compositor_compositor.init, CompositorInitCfg, .compositor = &s_compositor,
+                              .limits = limits, .block = s_block, .bytes = EMBED_SIZEOF(s_block)) &&
+                   EMBED_CALL(compositor_surface.open, CompositorSurfaceCfg, .compositor = &s_compositor, .surface = 0u,
+                              .width = HIDE_SIDE, .height = HIDE_SIDE, .clear = s_clears[turn], .retained = 1u);
+        kept_recorded();
+        // the first compose draws each pool tile from the commands, and the second one reads the pool tiles
+        composed = composed && kept_composed(s_pixels[0]) && kept_composed(s_pixels[1]);
+        for (unsigned int at = 0u; at < (HIDE_SIDE * HIDE_SIDE); at += 1u)
+        {
+            apart += (s_pixels[0][at] != s_pixels[1][at]) ? 1u : 0u;
+        }
+    }
+    cli_check(composed, "a kept layer composes twice over each clear color");
+    cli_check(apart == 0u, "a pool tile that is clear or opaque gives the pixels of its commands");
+    window_checks_ended();
+}
+
+void test_opaque_pixels_lie_as_their_blend(void)
+{
+    unsigned int state = 9u;
+    unsigned int wrong = 0u;
+    for (unsigned int turn = 0u; turn < 200u; turn += 1u)
+    {
+        layer_drawn(&state);
+        const embed_u64 below = compositor_deep((turn % 4u == 0u) ? (state & 0x00ff00ffu) : state);
+        for (unsigned int at = 0u; at < DEEP_COUNT; at += 1u)
+        {
+            s_layer[at] |= 0xff000000u;
+            s_parts[at] = compositor_deep_over_one(below, s_layer[at]);
+        }
+        compositor_deep_opaque(s_deep, s_layer, below, DEEP_COUNT);
+        for (unsigned int at = 0u; at < DEEP_COUNT; at += 1u)
+        {
+            wrong += (s_parts[at] != s_deep[at]) ? 1u : 0u;
+        }
+    }
+    cli_check(wrong == 0u, "a row of opaque pixels has the deep pixels of their blend");
     window_checks_ended();
 }

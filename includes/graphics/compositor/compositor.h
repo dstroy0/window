@@ -671,7 +671,7 @@ typedef struct
 } CompositorImage;
 
 // A compositor. It holds its limits, the pool of retained tiles and its stack of free tiles, its surfaces and its
-// images.
+// images. Each pool tile has a byte in `pool_look`, which says whether all of its pixels are clear or opaque.
 //
 // It holds its atlas. That is the coverage bytes of the pages, the pages, and the glyph entries. It is the hash of the
 // entries past the ranges, with its mask. It is also the ranges and how many. It is the contrast tables that lift a
@@ -690,6 +690,7 @@ typedef struct
 {
     CompositorLimitsCfg limits;
     embed_u32 *pool;
+    unsigned char *pool_look;
     embed_u16 *free_tiles;
     embed_u32 free_count;
     CompositorSurface surface[COMPOSITOR_SURFACES];

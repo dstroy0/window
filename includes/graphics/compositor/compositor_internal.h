@@ -246,6 +246,53 @@ EMBED_INLINE embed_u64 compositor_deep_over_one(embed_u64 target, embed_u32 sour
     return made;
 }
 
+#if COMPOSITOR_VECTOR
+// two deep pixels, and their eight channels as words for the products
+typedef unsigned char CompositorPair EMBED_VECTOR(8);
+typedef unsigned short CompositorDeeps EMBED_VECTOR(16);
+typedef embed_u32 CompositorProducts EMBED_VECTOR(32);
+
+// the high 16 bits of the product of each lane
+EMBED_INLINE CompositorDeeps compositor_deep_high(CompositorDeeps one, CompositorDeeps other)
+{
+    return __builtin_convertvector(
+        (__builtin_convertvector(one, CompositorProducts) * __builtin_convertvector(other, CompositorProducts)) >> 16u,
+        CompositorDeeps);
+}
+
+// the sum of each lane, at 65535 at most. The compare is all ones in a lane that wrapped
+EMBED_INLINE CompositorDeeps compositor_deep_held(CompositorDeeps one, CompositorDeeps other)
+{
+    const CompositorDeeps sum = one + other;
+    return sum | (CompositorDeeps)(sum < one);
+}
+
+// two pixels of `source` blended over two deep ones by `mode`, as the scalar blend of a row blends one
+EMBED_INLINE CompositorDeeps compositor_deep_two(CompositorDeeps target, CompositorPair source, embed_u32 mode)
+{
+    const CompositorDeeps put = __builtin_convertvector(source, CompositorDeeps);
+    const CompositorDeeps alpha = __builtin_shufflevector(put, put, 3, 3, 3, 3, 7, 7, 7, 7);
+    const CompositorDeeps lifted = put << (unsigned short)8u;
+    if (mode == COMPOSITOR_ADDITIVE)
+    {
+        return compositor_deep_held(target, lifted);
+    }
+    if (mode == COMPOSITOR_SCREEN)
+    {
+        return compositor_deep_held(target - compositor_deep_high(target, put * (unsigned short)COMPOSITOR_DEEP_SHARE),
+                                    lifted);
+    }
+    const CompositorDeeps kept = target - compositor_deep_high(target, alpha * (unsigned short)COMPOSITOR_DEEP_SHARE);
+    if (mode == COMPOSITOR_MULTIPLY)
+    {
+        static const CompositorDeeps s_alpha_lanes = {0u, 0u, 0u, 0xffffu, 0u, 0u, 0u, 0xffffu};
+        const CompositorDeeps shared = compositor_deep_high(target, put * (unsigned short)COMPOSITOR_DEEP_SHARE);
+        return compositor_deep_held(kept, (shared & ~s_alpha_lanes) | (lifted & s_alpha_lanes));
+    }
+    return compositor_deep_held(kept, lifted);
+}
+#endif
+
 // a row of pixels blended over a deep one: as CompositorBlendCfg, with the deep pixels in `deep`
 typedef struct
 {
@@ -259,6 +306,17 @@ typedef struct
 
 // `count` pixels of `source` through the tint and the mode of the call, blended over `deep`
 void compositor_deep_row(const CompositorDeepCfg *args);
+// What a blend leaves of the deep pixel `deep` below an opaque one. It is 1 in each channel that is not 0, as the
+// product is cut to a whole number
+EMBED_INLINE embed_u64 compositor_deep_left(embed_u64 deep)
+{
+    // the top bit of each 16 bits is 1 where they are not 0
+    const embed_u64 some = deep | ((deep & 0x7fff7fff7fff7fffULL) + 0x7fff7fff7fff7fffULL);
+    return (some >> 15u) & 0x0001000100010001ULL;
+}
+
+// `count` opaque pixels of `source` into `deep`, as a blend of them over the one deep pixel `below` makes them
+void compositor_deep_opaque(embed_u64 *deep, const embed_u32 *source, embed_u64 below, embed_u32 count);
 // `count` deep pixels of `deep` with the color `color` over each, and `count` of them rounded into `pixels`
 void compositor_deep_color(embed_u64 *deep, embed_u32 color, embed_u32 count);
 void compositor_deep_row_rounded(const embed_u64 *deep, embed_u32 *pixels, embed_u32 count);
