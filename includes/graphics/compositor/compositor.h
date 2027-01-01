@@ -1228,11 +1228,16 @@ struct CompositorDamageCfg
     CompositorRect rect;
 };
 
+// The raster has the size of the surface, or it is larger where `placed` is 1. The top left of the surface is then at
+// the pixel `left`, `top` of the raster, and the compose writes no pixel of the raster past the surface
 struct CompositorComposeCfg
 {
     Compositor *compositor;
     embed_u32 surface;
     Raster *raster;
+    int placed;
+    embed_u32 left;
+    embed_u32 top;
     CompositorRect *made_out;
 };
 

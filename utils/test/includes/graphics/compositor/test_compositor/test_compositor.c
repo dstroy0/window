@@ -458,6 +458,42 @@ static void workers_checked(void)
     }
 }
 
+// The surface of the check of the workers made at a place inside a larger raster. The pixels are those of a raster of
+// its own size, and each pixel round it stays. A place where the surface passes the raster makes nothing
+static void placed_checked(void)
+{
+    static embed_u32 larger[(MANY_WIDTH + 74u) * (MANY_HEIGHT + 20u)];
+    const embed_u32 wide = MANY_WIDTH + 74u;
+    const embed_u32 high = MANY_HEIGHT + 20u;
+    for (embed_u32 at = 0u; at < (wide * high); at += 1u)
+    {
+        larger[at] = TEST_SENTINEL;
+    }
+    Raster raster = {wide, high, larger, EMBED_NULL, 0ULL, 0ULL, {0, 0, 0, 0}};
+    EMBED_CALL(compositor_compositor.damage, CompositorDamageCfg, .compositor = &s_many, .surface = 0u,
+               .rect = {0, 0, (embed_i32)MANY_WIDTH, (embed_i32)MANY_HEIGHT});
+    cli_check((EMBED_CALL(compositor_compositor.compose, CompositorComposeCfg, .compositor = &s_many, .surface = 0u,
+                          .raster = &raster) == 0u) &&
+                  (EMBED_CALL(compositor_compositor.compose, CompositorComposeCfg, .compositor = &s_many, .surface = 0u,
+                              .raster = &raster, .placed = 1, .left = 75u, .top = 5u) == 0u),
+              "a larger raster with no place, and a place past its edge, take no tile");
+    const embed_u32 made = EMBED_CALL(compositor_compositor.compose, CompositorComposeCfg, .compositor = &s_many,
+                                      .surface = 0u, .raster = &raster, .placed = 1, .left = 30u, .top = 5u);
+    embed_u32 wrong = 0u;
+    for (embed_u32 row = 0u; row < high; row += 1u)
+    {
+        for (embed_u32 column = 0u; column < wide; column += 1u)
+        {
+            const int inside =
+                (column >= 30u) && (column < (30u + MANY_WIDTH)) && (row >= 5u) && (row < (5u + MANY_HEIGHT));
+            const embed_u32 wanted = inside ? s_one_worker[((row - 5u) * MANY_WIDTH) + (column - 30u)] : TEST_SENTINEL;
+            wrong += (larger[(row * wide) + column] != wanted) ? 1u : 0u;
+        }
+    }
+    cli_check((made == 60u) && (wrong == 0u),
+              "a surface at a place of a larger raster has its own pixels, and no others");
+}
+
 void setUp(void)
 {
 }
@@ -471,6 +507,7 @@ void test_compositor_checks(void)
     (void)pool_made(POOL_BYTES);
     single_checked();
     workers_checked();
+    placed_checked();
     const CompositorLimitsCfg limits = {256u, 192u, 64u, 4u, 32u, 64u, 2u, 64u, 64u};
     const embed_u64 bytes = compositor_compositor.bytes(&limits);
     CompositorLimitsCfg none = limits;

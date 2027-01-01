@@ -1681,10 +1681,19 @@ embed_u32 compositor_compose(const CompositorComposeCfg *args)
         return 0u;
     }
     CompositorSurface *const surface = &compositor->surface[args->surface];
-    if ((raster->width != surface->width) || (raster->height != surface->height))
+    const embed_u32 left = args->placed ? args->left : 0u;
+    const embed_u32 top = args->placed ? args->top : 0u;
+    // the sides of a raster and of a surface are far below the half of 32 bits, and each sum fits
+    const int inside = args->placed ? (((left + surface->width) <= raster->width) && (left < raster->width) &&
+                                       ((top + surface->height) <= raster->height) && (top < raster->height))
+                                    : ((raster->width == surface->width) && (raster->height == surface->height));
+    if (!inside)
     {
         return 0u;
     }
+    // the tiles go to their places from the top left of the surface, over rows as wide as the raster
+    Raster placed = *raster;
+    placed.pixels = raster->pixels + ((embed_u64)top * raster->width) + left;
     EMBED_CALL(compositor_ring_fold, CompositorCtx, .surface = surface);
     compositor->stamp += 1u;
     embed_u32 made = 0u;
@@ -1721,7 +1730,7 @@ embed_u32 compositor_compose(const CompositorComposeCfg *args)
             made += 1u;
         }
     }
-    EMBED_CALL(compositor_cells_made, CompositorCtx, .compositor = compositor, .surface = surface, .raster = raster,
+    EMBED_CALL(compositor_cells_made, CompositorCtx, .compositor = compositor, .surface = surface, .raster = &placed,
                .count = made);
     for (embed_u32 word = 0u; word < surface->words; word += 1u)
     {
