@@ -531,7 +531,8 @@ typedef struct
 #define COMPOSITOR_LANES 16u
 
 // The work of a tile, which one worker of a compose holds alone. It holds the deep pixels of the tile, and those of one
-// kept layer (compositor_internal.h).
+// kept layer (compositor_internal.h). Then it holds the places of the commands that are on the tile, and their count.
+// They are places in the commands `parts_of` of a layer.
 //
 // The rest is for a lit tile alone. It holds the pixels of one command and the
 // normals, four floats a pixel. It holds the light of each blend style over the tile, three floats a pixel. It holds
@@ -544,6 +545,9 @@ typedef struct
 {
     embed_u64 *deep;
     embed_u64 *deep_layer;
+    embed_u32 *parts;
+    embed_u32 parts_count;
+    const CompositorCommand *parts_of;
     embed_u32 *lamp_pixels;
     float *lamp_normals;
     float *lamp_field;
@@ -572,9 +576,9 @@ typedef struct
 // Then comes `light_tiles`, the light tiles that keep the light of the lamps from one compose to the next, about 51 KB
 // each. It is 0 for a compositor that keeps no light. Fewer light tiles than the lamps need give the same pixels.
 //
-// Then comes `workers`, the threads that make the tiles of a lit surface at once, the caller among them. It is
-// COMPOSITOR_LANES at most, and 0 is the same as 1. Each worker takes work of its own, about 1.6 MB. Any count gives
-// the same pixels.
+// Then comes `workers`, the threads that make the tiles of a surface at once, the caller among them. It is
+// COMPOSITOR_LANES at most, and 0 is the same as 1. Each worker takes work of its own: the pixels of a tile, and about
+// 1.6 MB more where the limits are lit. Any count gives the same pixels.
 //
 // Last comes `surfaces`, the surfaces that the compositor has room for, from the first one. 0 is COMPOSITOR_SURFACES of
 // them. The commands take most of a block, and each surface has room for its own. A surface past the count does not
@@ -597,7 +601,8 @@ struct CompositorLimitsCfg
 };
 
 // A layer of a surface. It holds the commands that it recorded last and the commands that it records now, with how many
-// of each. It holds whether it records now.
+// of each. It holds whether it records now. `boxes` has the tiles of each shown command in one word, which a compose
+// packs before its tiles read them.
 //
 // It holds its pool indices: the retained tile of each cell in the pool, COMPOSITOR_NONE for none. It holds its
 // dirty tiles, a bit for each, which a retained layer draws again. It holds the glyphs of its runs, shown and recorded
@@ -605,6 +610,7 @@ typedef struct
 {
     CompositorCommand *shown;
     CompositorCommand *recorded;
+    embed_u64 *boxes;
     embed_u32 shown_count;
     embed_u32 recorded_count;
     int recording;

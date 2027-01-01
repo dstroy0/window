@@ -9,7 +9,9 @@
 //
 // Then the atlas. A reserved range finds its glyph by its place, and the hash finds a glyph past it. A run draws at
 // its pens, and the same run again changes nothing. The contrast bands lift the text. A full atlas lets its oldest
-// page go, and keeps the page that a range holds
+// page go, and keeps the page that a range holds.
+//
+// Last, a surface with no lamp and many commands over each other gives the same pixels for each count of workers
 #include "../../../window_check.h"
 #include "graphics/compositor/compositor.h"
 
@@ -21,6 +23,10 @@
 #define TEST_CURSOR FORMATS_RGB(0xf0u, 0xf0u, 0xf0u)
 #define TEST_SENTINEL FORMATS_RGB(0x01u, 0x02u, 0x03u)
 #define TEST_BLEND_PIXELS 1027u
+// the surface of the check of the workers, and the commands on its layer
+#define MANY_WIDTH 630u
+#define MANY_HEIGHT 370u
+#define MANY_COMMANDS 700u
 
 static unsigned char s_block[1u << 20u];
 static Compositor s_compositor;
@@ -348,6 +354,110 @@ static void single_checked(void)
               "a surface past the count does not open");
 }
 
+static unsigned char s_many_block[6u << 20u];
+static Compositor s_many;
+static embed_u32 s_one_worker[MANY_WIDTH * MANY_HEIGHT];
+static embed_u32 s_workers[MANY_WIDTH * MANY_HEIGHT];
+
+// The next number of a chain of numbers of chance, from `state`
+static embed_u32 chance(embed_u32 *state)
+{
+    embed_u32 next = *state;
+    next ^= next << 13u;
+    next ^= next >> 17u;
+    next ^= next << 5u;
+    *state = next;
+    return next;
+}
+
+// The layers of the check of the workers recorded: a retained one of fills, and a direct one of capsules and fills over
+// each other. Some reach past the surface, and one fill in the middle hides all below it. `moved` moves a part of them
+static void many_recorded(embed_u32 moved)
+{
+    embed_u32 state = 0x2545f491u;
+    for (embed_u32 layer = COMPOSITOR_BACKDROP; layer <= COMPOSITOR_CONTENT; layer += COMPOSITOR_CONTENT)
+    {
+        EMBED_CALL(compositor_compositor_record.begin, CompositorLayerCfg, .compositor = &s_many, .surface = 0u,
+                   .layer = layer);
+        for (embed_u32 at = 0u; at < MANY_COMMANDS; at += 1u)
+        {
+            const embed_u32 shift = ((moved != 0u) && ((at % 50u) == 0u)) ? 65536u : 0u;
+            // a place inside 700 pixels in 16.16 fits an int
+            const embed_i32 x = (embed_i32)((chance(&state) % (700u << 16u)) + shift) - (30 << 16);
+            const embed_i32 y = (embed_i32)(chance(&state) % (420u << 16u)) - (30 << 16);
+            const embed_i32 width = (embed_i32)(chance(&state) % (90u << 16u)) + 1;
+            const embed_i32 height = (embed_i32)(chance(&state) % (90u << 16u)) + 1;
+            const embed_u32 color = chance(&state);
+            const int hides = at == (MANY_COMMANDS / 2u);
+            if ((layer == COMPOSITOR_CONTENT) && !hides && ((at % 3u) != 0u))
+            {
+                (void)EMBED_CALL(compositor_compositor_record.capsule, CompositorCapsuleCfg, .compositor = &s_many,
+                                 .surface = 0u, .layer = layer, .x0 = x, .y0 = y, .x1 = x + width, .y1 = y + height,
+                                 .radius = width / 8, .color = color);
+                continue;
+            }
+            (void)EMBED_CALL(compositor_compositor_record.fill, CompositorFillCfg, .compositor = &s_many, .surface = 0u,
+                             .layer = layer, .x = hides ? 0 : x, .y = hides ? 0 : y,
+                             .width = hides ? (embed_i32)(300u << 16u) : width,
+                             .height = hides ? (embed_i32)(200u << 16u) : height,
+                             .color = hides ? (color | 0xff000000u) : color);
+        }
+        (void)EMBED_CALL(compositor_compositor_record.end, CompositorLayerCfg, .compositor = &s_many, .surface = 0u,
+                         .layer = layer);
+    }
+}
+
+// The two composes of the check with `workers` workers into `pixels`: the whole surface, then the tiles that a move
+// changes. The answer is the count of the tiles of the second
+static embed_u32 many_composed(embed_u32 workers, embed_u32 *pixels)
+{
+    const CompositorLimitsCfg limits = {.width_max = MANY_WIDTH,
+                                        .height_max = MANY_HEIGHT,
+                                        .commands_max = MANY_COMMANDS,
+                                        .ring_max = 4u,
+                                        .tiles_max = 40u,
+                                        .atlas_side = 64u,
+                                        .atlas_pages = 1u,
+                                        .glyphs_max = 4u,
+                                        .items_max = 1u,
+                                        .workers = workers,
+                                        .surfaces = 1u};
+    const int opened = EMBED_CALL(compositor_compositor.init, CompositorInitCfg, .compositor = &s_many,
+                                  .limits = limits, .block = s_many_block, .bytes = EMBED_SIZEOF(s_many_block)) &&
+                       EMBED_CALL(compositor_surface.open, CompositorSurfaceCfg, .compositor = &s_many, .surface = 0u,
+                                  .width = MANY_WIDTH, .height = MANY_HEIGHT, .clear = TEST_CLEAR,
+                                  .retained = 1u << COMPOSITOR_BACKDROP);
+    if (!opened)
+    {
+        return 0u;
+    }
+    Raster raster = {MANY_WIDTH, MANY_HEIGHT, pixels, EMBED_NULL, 0ULL, 0ULL, {0, 0, 0, 0}};
+    embed_u32 made = 0u;
+    for (embed_u32 moved = 0u; moved < 2u; moved += 1u)
+    {
+        many_recorded(moved);
+        made = EMBED_CALL(compositor_compositor.compose, CompositorComposeCfg, .compositor = &s_many, .surface = 0u,
+                          .raster = &raster);
+    }
+    return made;
+}
+
+// Two threads or more make the same pixels as one, over a surface with more tiles than the pool keeps
+static void workers_checked(void)
+{
+    static const embed_u32 counts[3] = {2u, 3u, COMPOSITOR_LANES};
+    const embed_u32 tiles = many_composed(1u, s_one_worker);
+    cli_check((tiles != 0u) && (tiles < 60u), "a move of a few commands composes a part of the tiles");
+    for (embed_u32 at = 0u; at < 3u; at += 1u)
+    {
+        const embed_u32 made = many_composed(counts[at], s_workers);
+        cli_check((made == tiles) && (s_many.lanes == counts[at]) &&
+                      (EMBED_CALL(memor.cmp, MemoriaCfg, .src = s_workers, .other = s_one_worker,
+                                  .bytes = EMBED_SIZEOF(s_workers)) == 0),
+                  "a surface with no lamp has the same pixels for each count of workers");
+    }
+}
+
 void setUp(void)
 {
 }
@@ -360,6 +470,7 @@ void test_compositor_checks(void)
 {
     (void)pool_made(POOL_BYTES);
     single_checked();
+    workers_checked();
     const CompositorLimitsCfg limits = {256u, 192u, 64u, 4u, 32u, 64u, 2u, 64u, 64u};
     const embed_u64 bytes = compositor_compositor.bytes(&limits);
     CompositorLimitsCfg none = limits;

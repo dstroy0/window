@@ -50,11 +50,10 @@ EMBED_INLINE embed_u32 compositor_cells_max(const CompositorCtx *args)
     return columns * rows;
 }
 
-// the lanes of a compositor of `limits`: one for each worker, and one where no lamp lights the layers
+// the lanes of a compositor of `limits`: one for each worker, and one at least
 EMBED_INLINE embed_u32 compositor_lanes(const CompositorLimitsCfg *limits)
 {
-    const embed_u32 asked = (limits->lit == 0u) ? 1u : limits->workers;
-    const embed_u32 most = (asked < COMPOSITOR_LANES) ? asked : COMPOSITOR_LANES;
+    const embed_u32 most = (limits->workers < COMPOSITOR_LANES) ? limits->workers : COMPOSITOR_LANES;
     return (most == 0u) ? 1u : most;
 }
 
@@ -65,8 +64,8 @@ EMBED_INLINE embed_u32 compositor_surfaces(const CompositorLimitsCfg *limits)
                                                                                   : limits->surfaces;
 }
 
-// the bytes of one surface's part of the block: its bits, its ring, its pool indices, its commands and its runs'
-// glyphs, each part aligned
+// the bytes of one surface's part of the block: its bits, its ring, its pool indices, its commands, the tiles of its
+// commands and its runs' glyphs, each part aligned
 EMBED_INLINE embed_u64 compositor_surface_bytes(const CompositorCtx *args)
 {
     const embed_u64 cells = EMBED_CALL(compositor_cells_max, CompositorCtx, .limits = args->limits);
@@ -76,6 +75,7 @@ EMBED_INLINE embed_u64 compositor_surface_bytes(const CompositorCtx *args)
            COMPOSITOR_ALIGNED(cells * COMPOSITOR_LAYERS * EMBED_SIZEOF(embed_u16)) +
            COMPOSITOR_ALIGNED((embed_u64)args->limits->commands_max * COMPOSITOR_LAYERS * 2ULL *
                               EMBED_SIZEOF(CompositorCommand)) +
+           COMPOSITOR_ALIGNED((embed_u64)args->limits->commands_max * COMPOSITOR_LAYERS * EMBED_SIZEOF(embed_u64)) +
            COMPOSITOR_ALIGNED((embed_u64)args->limits->items_max * COMPOSITOR_LAYERS * 2ULL *
                               EMBED_SIZEOF(CompositorGlyph));
 }
@@ -100,6 +100,12 @@ EMBED_INLINE embed_u64 compositor_lane_bytes(const CompositorLimitsCfg *limits)
 
 // the bytes of the deep pixels of a lane: those of a tile, and those of one kept layer of it
 #define COMPOSITOR_DEEP_BYTES (2ULL * COMPOSITOR_TILE_PIXELS * EMBED_SIZEOF(embed_u64))
+
+// the bytes that each lane has in every compositor: its deep pixels, and the places of the commands on its tile
+EMBED_INLINE embed_u64 compositor_tile_bytes(const CompositorLimitsCfg *limits)
+{
+    return COMPOSITOR_DEEP_BYTES + COMPOSITOR_ALIGNED((embed_u64)limits->commands_max * EMBED_SIZEOF(embed_u32));
+}
 
 // The bytes of the lanes, and of the light that the lamps keep. That light is the places of the lamps on each tile of
 // each layer, the records of the light tiles and their floats. A compositor that is not lit has neither
@@ -139,7 +145,7 @@ embed_u64 compositor_bytes(const CompositorLimitsCfg *args)
            COMPOSITOR_ALIGNED((embed_u64)args->tiles_max * COMPOSITOR_TILE_PIXELS * EMBED_SIZEOF(embed_u32)) +
            COMPOSITOR_ALIGNED((embed_u64)args->tiles_max * EMBED_SIZEOF(embed_u16)) + atlas +
            (compositor_surfaces(args) * EMBED_CALL(compositor_surface_bytes, CompositorCtx, .limits = args)) +
-           compositor_made_bytes(args) + (compositor_lanes(args) * COMPOSITOR_DEEP_BYTES) +
+           compositor_made_bytes(args) + (compositor_lanes(args) * compositor_tile_bytes(args)) +
            EMBED_CALL(compositor_lamp_work_bytes, CompositorCtx, .limits = args);
 }
 
@@ -209,6 +215,8 @@ int compositor_init(const CompositorInitCfg *args)
         CompositorCommand *const commands = (CompositorCommand *)(void *)place;
         place += COMPOSITOR_ALIGNED((embed_u64)limits->commands_max * COMPOSITOR_LAYERS * 2ULL *
                                     EMBED_SIZEOF(CompositorCommand));
+        embed_u64 *const boxes = (embed_u64 *)(void *)place;
+        place += COMPOSITOR_ALIGNED((embed_u64)limits->commands_max * COMPOSITOR_LAYERS * EMBED_SIZEOF(embed_u64));
         CompositorGlyph *const glyphs = (CompositorGlyph *)(void *)place;
         place +=
             COMPOSITOR_ALIGNED((embed_u64)limits->items_max * COMPOSITOR_LAYERS * 2ULL * EMBED_SIZEOF(CompositorGlyph));
@@ -218,6 +226,7 @@ int compositor_init(const CompositorInitCfg *args)
             surface->layer[layer].slots = slots + ((embed_u64)cells * layer);
             surface->layer[layer].shown = commands + ((embed_u64)limits->commands_max * layer * 2u);
             surface->layer[layer].recorded = surface->layer[layer].shown + limits->commands_max;
+            surface->layer[layer].boxes = boxes + ((embed_u64)limits->commands_max * layer);
             surface->layer[layer].glyphs_shown = glyphs + ((embed_u64)limits->items_max * layer * 2u);
             surface->layer[layer].glyphs_recorded = surface->layer[layer].glyphs_shown + limits->items_max;
         }
@@ -229,7 +238,8 @@ int compositor_init(const CompositorInitCfg *args)
     {
         compositor->lane[at].deep = (embed_u64 *)(void *)place;
         compositor->lane[at].deep_layer = compositor->lane[at].deep + COMPOSITOR_TILE_PIXELS;
-        place += COMPOSITOR_DEEP_BYTES;
+        compositor->lane[at].parts = (embed_u32 *)(void *)(place + COMPOSITOR_DEEP_BYTES);
+        place += compositor_tile_bytes(limits);
     }
     for (embed_u32 at = 0u; (at < compositor->lanes) && (limits->lit != 0u); at += 1u)
     {
@@ -1320,17 +1330,65 @@ int compositor_part_draw(const CompositorPartCfg *args)
     return 1;
 }
 
-// The place past the last command of the layer that hides all below it on the tile `rect`, or 0 where no command does.
-// It is a fill with an alpha of 255 that covers each pixel of the tile whole
-static embed_u32 compositor_layer_hidden(const CompositorLayer *layer, const CompositorRect *rect)
+// The top bit of each 16 bits of a word of tiles, which no number of a tile has
+#define COMPOSITOR_BOX_TOPS 0x8000800080008000ULL
+
+// The tiles of a command in one word of four numbers of 16 bits: its left, its top, and its right and its bottom
+// counted down from COMPOSITOR_BOX_MOST. A tile is in the box where each number of the tile is as great as that of the
+// box. One subtraction tests the four, as the top bit of a number stays where the number did not go below 0
+#define COMPOSITOR_BOX_MOST 0x7fffu
+EMBED_INLINE embed_u64 compositor_box_packed(embed_u32 left, embed_u32 top, embed_u32 right, embed_u32 bottom)
 {
+    return (embed_u64)left | ((embed_u64)top << 16u) | ((embed_u64)(COMPOSITOR_BOX_MOST - right) << 32u) |
+           ((embed_u64)(COMPOSITOR_BOX_MOST - bottom) << 48u);
+}
+
+// the tiles of each command of `layer` packed, for the tiles of a compose to read
+static void compositor_boxes_packed(const CompositorLayer *layer)
+{
+    for (embed_u32 at = 0u; at < layer->shown_count; at += 1u)
+    {
+        const CompositorCommand *const command = &layer->shown[at];
+        layer->boxes[at] =
+            compositor_box_packed(command->tile_left, command->tile_top, command->tile_right, command->tile_bottom);
+    }
+}
+
+// The places of the commands of `layer` whose tiles hold the tile `rect`, in their order, into the parts of `lane`. The
+// lane keeps them until its next tile or its next layer
+static void compositor_parts_found(const CompositorLayer *layer, CompositorLane *lane, const CompositorRect *rect)
+{
+    if (lane->parts_of == layer->shown)
+    {
+        return;
+    }
+    // a tile's place is not negative and its number fits 15 bits
+    const embed_u32 column = (embed_u32)rect->x >> COMPOSITOR_TILE_SHIFT;
+    const embed_u32 row = (embed_u32)rect->y >> COMPOSITOR_TILE_SHIFT;
+    const embed_u64 tile = compositor_box_packed(column, row, column, row) | COMPOSITOR_BOX_TOPS;
+    embed_u32 *const parts = lane->parts;
+    embed_u32 count = 0u;
+    for (embed_u32 at = 0u; at < layer->shown_count; at += 1u)
+    {
+        parts[count] = at;
+        count += (((tile - layer->boxes[at]) & COMPOSITOR_BOX_TOPS) == COMPOSITOR_BOX_TOPS) ? 1u : 0u;
+    }
+    lane->parts_count = count;
+    lane->parts_of = layer->shown;
+}
+
+// The place past the last of the parts of `lane` that hides all below it on the tile `rect`, or 0 where none does. The
+// parts are those of `layer`. It is a fill with an alpha of 255 that covers each pixel of the tile whole
+static embed_u32 compositor_layer_hidden(const CompositorLayer *layer, CompositorLane *lane, const CompositorRect *rect)
+{
+    compositor_parts_found(layer, lane, rect);
     const embed_i64 left = (embed_i64)rect->x * 65536LL;
     const embed_i64 top = (embed_i64)rect->y * 65536LL;
     const embed_i64 right = left + ((embed_i64)rect->width * 65536LL);
     const embed_i64 bottom = top + ((embed_i64)rect->height * 65536LL);
-    for (embed_u32 past = layer->shown_count; past > 0u; past -= 1u)
+    for (embed_u32 past = lane->parts_count; past > 0u; past -= 1u)
     {
-        const CompositorCommand *const command = &layer->shown[past - 1u];
+        const CompositorCommand *const command = &layer->shown[lane->parts[past - 1u]];
         if ((command->type == COMPOSITOR_FILL) && ((command->color >> 24u) == 255u) && (command->x <= left) &&
             (command->y <= top) && (((embed_i64)command->x + command->width) >= right) &&
             (((embed_i64)command->y + command->height) >= bottom))
@@ -1347,11 +1405,12 @@ static embed_u32 compositor_layer_hidden(const CompositorLayer *layer, const Com
 EMBED_INLINE void compositor_layer_draw(const CompositorCtx *args)
 {
     const CompositorLayer *const layer = args->layer;
-    const embed_u32 hidden = compositor_layer_hidden(layer, &args->rect);
-    for (embed_u32 at = (hidden != 0u) ? (hidden - 1u) : 0u; at < layer->shown_count; at += 1u)
+    CompositorLane *const lane = args->lane;
+    const embed_u32 hidden = compositor_layer_hidden(layer, lane, &args->rect);
+    for (embed_u32 at = (hidden != 0u) ? (hidden - 1u) : 0u; at < lane->parts_count; at += 1u)
     {
         EMBED_CALL(compositor_part_draw, CompositorPartCfg, .compositor = args->compositor,
-                   .surface_read = args->surface_read, .layer_read = layer, .command = &layer->shown[at],
+                   .surface_read = args->surface_read, .layer_read = layer, .command = &layer->shown[lane->parts[at]],
                    .deep = args->deep, .stride = COMPOSITOR_TILE, .rect = args->rect);
     }
 }
@@ -1374,7 +1433,7 @@ EMBED_INLINE void compositor_retained_compose(const CompositorCtx *args)
         EMBED_CALL(memor.set, MemoriaCfg, .dst = summed, .val = 0,
                    .bytes = COMPOSITOR_TILE_PIXELS * EMBED_SIZEOF(embed_u64));
         EMBED_CALL(compositor_layer_draw, CompositorCtx, .compositor = compositor, .surface_read = args->surface_read,
-                   .layer = layer, .deep = summed, .rect = args->rect);
+                   .layer = layer, .lane = args->lane, .deep = summed, .rect = args->rect);
     }
     if (drawn && pooled)
     {
@@ -1449,6 +1508,7 @@ static void compositor_cell_made(const CompositorCtx *args)
     // a tile lies inside its surface: none of its terms is negative
     embed_u32 *const target = raster->pixels + ((embed_u64)(embed_u32)rect.y * raster->width) + (embed_u32)rect.x;
     embed_u64 *const deep = args->lane->deep;
+    args->lane->parts_of = EMBED_NULL;
     // the lowest layer needs no clear tile where it draws straight and hides all below it
     embed_u32 lowest = 0u;
     while ((lowest < COMPOSITOR_LAYERS) && (surface->layer[lowest].shown_count == 0u) &&
@@ -1458,7 +1518,7 @@ static void compositor_cell_made(const CompositorCtx *args)
     }
     const int hidden = (lowest < COMPOSITOR_LAYERS) &&
                        ((((surface->lamp_layers | surface->retained) >> lowest) & 1u) == 0u) &&
-                       (compositor_layer_hidden(&surface->layer[lowest], &rect) != 0u);
+                       (compositor_layer_hidden(&surface->layer[lowest], args->lane, &rect) != 0u);
     const embed_u64 clear = compositor_deep(surface->clear);
     for (embed_u32 at = 0u; (at < COMPOSITOR_TILE_PIXELS) && !hidden; at += 1u)
     {
@@ -1487,7 +1547,7 @@ static void compositor_cell_made(const CompositorCtx *args)
         else
         {
             EMBED_CALL(compositor_layer_draw, CompositorCtx, .compositor = compositor, .surface_read = surface,
-                       .layer = layer, .deep = deep, .rect = rect);
+                       .layer = layer, .lane = args->lane, .deep = deep, .rect = rect);
         }
     }
     for (embed_u32 line = 0u; line < (embed_u32)rect.height; line += 1u)
@@ -1534,6 +1594,9 @@ static int compositor_worker_run(void *supplied)
     }
 }
 
+// the tiles of a surface with no lamp that are worth the wake of a worker
+#define COMPOSITOR_WORKER_TILES 4u
+
 // the ring of the tiles as a shift, 2^6 places. A compose pushes COMPOSITOR_LANES - 1 jobs at most
 #define COMPOSITOR_JOBS_SHIFT 6u
 
@@ -1541,9 +1604,9 @@ static int compositor_worker_run(void *supplied)
 static EmbedTicketRingSlot s_tile_jobs[1u << COMPOSITOR_JOBS_SHIFT];
 static JobWorkers s_tile_workers = JOB_WORKERS_INIT(compositor_worker_run, s_tile_jobs, COMPOSITOR_JOBS_SHIFT);
 
-// The first `count` tiles of the list made into the raster. The tiles of a lit surface go over the workers of the ring,
-// one for each lane, and the caller is one of them. The caller makes the tiles of a surface with no lamp alone. A
-// thread that the system refuses leaves its share to the others.
+// The first `count` tiles of the list made into the raster. The tiles go over the workers of the ring, one for each
+// lane, and the caller is one of them. A worker takes COMPOSITOR_WORKER_TILES tiles at least, and the caller makes a
+// few tiles alone. A thread that the system refuses leaves its share to the others.
 //
 // Each job ends before the call returns. Thus no worker reads the raster, the block or the room after the caller
 // has them back. Then the times of the lanes go into the profile, each step as the mean of the workers. No worker takes
@@ -1557,8 +1620,15 @@ static void compositor_cells_made(const CompositorCtx *args)
                              .compositor = compositor,
                              .surface = args->surface,
                              .raster = args->raster};
-    const embed_u32 lanes = (args->surface->lamp_layers != 0u) ? compositor->lanes : 1u;
-    const embed_u32 asked = (lanes < args->count) ? lanes : args->count;
+    // a lit tile is work enough for a worker of its own
+    const embed_u32 shares = (args->surface->lamp_layers != 0u)
+                                 ? args->count
+                                 : ((args->count + COMPOSITOR_WORKER_TILES - 1u) / COMPOSITOR_WORKER_TILES);
+    const embed_u32 asked = (compositor->lanes < shares) ? compositor->lanes : shares;
+    for (embed_u32 at = 0u; (at < COMPOSITOR_LAYERS) && (args->count != 0u); at += 1u)
+    {
+        compositor_boxes_packed(&args->surface->layer[at]);
+    }
     const embed_u32 helpers = (asked > 1u) ? job_workers_started(&s_tile_workers, asked - 1u) : 0u;
     const embed_u32 workers = ((helpers + 1u) < asked) ? (helpers + 1u) : asked;
     CompositorWorker worker[COMPOSITOR_LANES];
