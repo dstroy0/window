@@ -21,12 +21,24 @@ TOP = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))
 DEPS = [os.path.join(TOP, "deps", name) for name in sorted(os.listdir(os.path.join(TOP, "deps")))]
 PARTS = [TOP] + [folder for folder in DEPS if os.path.isdir(os.path.join(folder, "includes"))]
 MMGR = os.path.join(TOP, "deps", "mmgr")
-FOLDERS = [os.path.join(folder, "includes") for folder in PARTS] + [
-    TOP, os.path.join(MMGR, "include"), os.path.join(MMGR, "src"), os.path.join(TOP, "deps", "embedded_types", "include")]
+# The folders that an include names a header from. The sources of orior name the exact integer of export with no folder. A
+# repository has some of these folders, and the compiler gets those alone
+FOLDERS = [folder for folder in [os.path.join(part, "includes") for part in PARTS] + [
+    TOP, os.path.join(TOP, "src", "cu"), os.path.join(TOP, "deps", "orior", "src", "cu"), os.path.join(MMGR, "include"),
+    os.path.join(MMGR, "src"), os.path.join(TOP, "deps", "embedded_types", "include"),
+    os.path.join(TOP, "deps", "export", "includes", "base", "exact_types", "integers")] if os.path.isdir(folder)]
 WORDS = ["-std=c11", "-O2", "-w", "-DMMGR_ENABLE_DMA=0", "-DMMGR_ENABLE_EXTRAM=0", "-DMMGR_ALIGN_BYTES=32",
          "-DMMGR_ENABLE_HW_MEM_CAPACITY_CB=1", "-DMMGR_CARCER_OWNERS=1024u"]
 # the names that each program gives: its entry, what its build bundles, its owners and its settings
 GIVEN = re.compile(r"program_main|bundled_\w+|platform_place_\w+")
+# the sources that need words or a kit that this check does not have
+OTHER_KITS = ("_avx2.c", "bar0_driver.c", "lng_lift.c", "tables_intercept.c")
+# The scan of the engine for each vector unit: the processor that it is for, and the words that its build gives it. The
+# check compiles it for that processor alone
+UNITS = {"scan_avx512.c": ("x86_64", ["-mavx512f", "-mavx512bw"]), "scan_neon.c": ("aarch64", []),
+         "scan_sve.c": ("aarch64", ["-march=armv8.2-a+sve"])}
+# a comment of either kind, in which a word before a bracket declares nothing
+COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 
 # The calls of macOS that its sources make through libSystem. A header of these parts uses each word for a call of its own
 SYSTEM = {"darwin": {"open", "close", "read", "write"}}
@@ -37,13 +49,14 @@ def this_machine():
     return {"Windows": machine + "-pc-windows-msvc", "Darwin": machine + "-apple-darwin"}.get(system, machine + "-unknown-linux-gnu")
 
 
-def sources():
-    """Every C source of the parts, less the tests of MMgr. A source of another system compiles to an empty object. A file
-    named for a vector unit compiles with the words of that unit alone, and no name of another source is in it."""
+def sources(target):
+    """Every C source of the parts, less the tests of MMgr. A source of another system compiles to an empty object. A source
+    of another kit, and a scan for a vector unit of another processor, are not in the list."""
     found = []
     for folder in [os.path.join(part, name) for part in PARTS for name in ("includes", "src", "ui")] + [os.path.join(MMGR, "src")]:
         for at, _, names in os.walk(folder):
-            found += [os.path.join(at, name) for name in names if name.endswith(".c") and not name.endswith("_avx2.c")]
+            found += [os.path.join(at, name) for name in names if name.endswith(".c") and not name.endswith(OTHER_KITS)
+                      and target.startswith(UNITS.get(name, ("", []))[0])]
     return sorted(found)
 
 
@@ -54,21 +67,34 @@ def declared():
             for name in files:
                 if name.endswith(".h"):
                     with open(os.path.join(at, name), encoding="utf-8", errors="replace") as handle:
-                        # a word before a bracket in a comment declares nothing
-                        names |= set(re.findall(r"\b([a-z]\w+)\s*\(", re.sub(r"//[^\n]*", "", handle.read())))
+                        names |= set(re.findall(r"\b([a-z]\w+)\s*\(", COMMENT.sub(" ", handle.read())))
     return names
 
 
-def check(target, headers):
+def device_names():
+    """The functions that a CUDA or a C++ source of the parts defines, which this check does not compile."""
+    names = set()
+    for part in PARTS:
+        for at, _, files in os.walk(part):
+            if os.sep + "deps" in at[len(part):] or os.sep + "build" in at[len(part):]:
+                continue
+            for name in files:
+                if name.endswith((".cu", ".cpp")):
+                    with open(os.path.join(at, name), encoding="utf-8", errors="replace") as handle:
+                        names |= set(re.findall(r"^(?!\s|//|static\b)[^\n;(]*?\b([a-z]\w+)\([^;{]*\)\s*\{", handle.read(), re.M))
+    return names
+
+
+def check(target, headers, given):
     out = os.path.join(TOP, "build", "names_alone", target)
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
-    listed = sources()
+    listed = sources(target)
 
     def one(item):
         number, source = item
         made = os.path.join(out, "%d.o" % number)
-        words = [os.environ.get("CC", "clang"), "--target=" + target, *WORDS] + [word for folder in FOLDERS for word in ("-I", folder)]
+        words = [os.environ.get("CC", "clang"), "--target=" + target, *WORDS, *UNITS.get(os.path.basename(source), ("", []))[1]] + [word for folder in FOLDERS for word in ("-I", folder)]
         built = subprocess.run(words + ["-c", "-o", made, source], capture_output=True, text=True, check=False)
         if built.returncode:
             return source, None, built.stderr
@@ -86,7 +112,7 @@ def check(target, headers):
             if kind == "U":
                 called.setdefault(plain(name), []).append(os.path.relpath(source, TOP).replace("\\", "/"))
     system = next((names for word, names in SYSTEM.items() if word in target), set())
-    left = {name: users for name, users in called.items() if name not in defined and name not in system and name in headers and not GIVEN.fullmatch(name)}
+    left = {name: users for name, users in called.items() if name not in defined and name not in system and name in headers and name not in given and not GIVEN.fullmatch(name)}
     for name, users in sorted(left.items()):
         print("  %s, called by %s" % (name, " ".join(users[:3])))
     for source, why in refused[:6]:
@@ -97,4 +123,4 @@ def check(target, headers):
 
 if __name__ == "__main__":
     known = declared()
-    sys.exit(1 if sum([check(target, known) for target in sys.argv[1:] or [this_machine()]]) else 0)
+    sys.exit(1 if sum([check(target, known, device_names()) for target in sys.argv[1:] or [this_machine()]]) else 0)
