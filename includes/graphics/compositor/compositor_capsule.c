@@ -45,8 +45,8 @@ __extension__ typedef unsigned __int128 CapsuleSquare;
 // half a pixel. `far` is the threshold of the share 1.
 //
 // Then come the way as a unit and its length in pixels, for the lanes. A capsule of no length has the way across.
-// `slope` is the way across for each unit of the way down, 0 for a capsule that lies flat. `edge` is how near to the
-// edge of a share a float has to lie for the check
+// `slope` is the way across for each unit of the way down, 0 for a capsule that lies flat. `edge` is the most that the
+// float of a share is off in a run of CAPSULE_RUN pixels
 typedef struct
 {
     embed_i64 from_x;
@@ -76,7 +76,8 @@ typedef struct
 } CapsuleRow;
 
 // The parts of the distance at the first pixel of a run, and the step of each to the next pixel. They are the place
-// beside the line, the place before the first end, and the place past the second end, in pixels
+// beside the line, the place before the first end, and the place past the second end, in pixels. `edge` is how near to
+// the edge of a share a float of the run has to lie for the check
 typedef struct
 {
     float beside;
@@ -84,6 +85,7 @@ typedef struct
     float past;
     float beside_step;
     float along_step;
+    float edge;
 } CapsuleRun;
 
 // `value` squared, for a value of 63 bits or less
@@ -162,12 +164,15 @@ EMBED_INLINE CapsuleRun capsule_run(const CapsuleRow *row, embed_u32 at)
     // a place of a pixel is a whole number below 2^33, which a double holds
     const double x = (double)((row->x - line->from_x) + ((embed_i64)at * CAPSULE_PIXEL)) / (double)CAPSULE_PIXEL;
     const double y = (double)(row->y - line->from_y) / (double)CAPSULE_PIXEL;
+    const embed_u32 rest = row->count - at;
+    const embed_u32 count = (rest < CAPSULE_RUN) ? rest : CAPSULE_RUN;
     const double along = (x * line->unit_x) + (y * line->unit_y);
     return (CapsuleRun){.beside = (float)((x * line->unit_y) - (y * line->unit_x)),
                         .before = (float)-along,
                         .past = (float)(along - line->pixels),
                         .beside_step = (float)line->unit_y,
-                        .along_step = (float)line->unit_x};
+                        .along_step = (float)line->unit_x,
+                        .edge = (line->reach_pixels + (float)(2u * count)) * CAPSULE_OFF};
 }
 
 EMBED_INLINE float capsule_root(float value)
@@ -194,7 +199,7 @@ EMBED_INLINE embed_u32 capsule_share_one(const CapsuleRow *row, const CapsuleRun
     const float over = capsule_most(capsule_most(before, past), 0.0f);
     const float distance = capsule_root((beside * beside) + (over * over));
     const float free = ((line->reach_pixels - distance) * 256.0f) + 0.5f;
-    if ((free <= -line->edge) || (free >= (257.0f + line->edge)))
+    if ((free <= -run->edge) || (free >= (257.0f + run->edge)))
     {
         return (free < 1.0f) ? 0u : CAPSULE_SHARES;
     }
@@ -202,7 +207,7 @@ EMBED_INLINE embed_u32 capsule_share_one(const CapsuleRow *row, const CapsuleRun
     const embed_u32 near = (embed_u32)capsule_most(free, 0.0f);
     const float rest = free - (float)near;
     const embed_u32 share = (near < CAPSULE_SHARES) ? near : CAPSULE_SHARES;
-    return ((rest < line->edge) || (rest > (1.0f - line->edge))) ? capsule_share_checked(row, at, share) : share;
+    return ((rest < run->edge) || (rest > (1.0f - run->edge))) ? capsule_share_checked(row, at, share) : share;
 }
 
 #if CAPSULE_VECTOR
@@ -229,29 +234,62 @@ EMBED_INLINE CompositorBytes capsule_covered(embed_u32 color, CapsuleInts shares
     return __builtin_convertvector((channels * spread) >> (unsigned short)8u, CompositorBytes);
 }
 
-// The shares of four pixels of a run from its pixel `made` on. The run starts at the pixel `at` of the row
-EMBED_INLINE CapsuleInts capsule_shares(const CapsuleRow *row, const CapsuleRun *run, embed_u32 at, embed_u32 made)
+// the larger and the smaller of each lane. No lane holds a float that is not a number
+EMBED_INLINE CapsuleFloats capsule_lanes_most(CapsuleFloats one, CapsuleFloats other)
 {
-    const CapsuleLine *const line = row->line;
+    const CapsuleInts past = one > other;
+    return (CapsuleFloats)(((CapsuleInts)one & past) | ((CapsuleInts)other & ~past));
+}
+
+EMBED_INLINE CapsuleFloats capsule_lanes_least(CapsuleFloats one, CapsuleFloats other)
+{
+    const CapsuleInts under = one < other;
+    return (CapsuleFloats)(((CapsuleInts)one & under) | ((CapsuleInts)other & ~under));
+}
+
+// The numbers of a run and of its capsule, each in all four lanes
+typedef struct
+{
+    CapsuleFloats beside;
+    CapsuleFloats before;
+    CapsuleFloats past;
+    CapsuleFloats beside_step;
+    CapsuleFloats along_step;
+    CapsuleFloats reach;
+    CapsuleFloats low;
+    CapsuleFloats high;
+} CapsuleFours;
+
+EMBED_INLINE CapsuleFours capsule_fours(const CapsuleLine *line, const CapsuleRun *run)
+{
+    return (CapsuleFours){.beside = capsule_splat(run->beside),
+                          .before = capsule_splat(run->before),
+                          .past = capsule_splat(run->past),
+                          .beside_step = capsule_splat(run->beside_step),
+                          .along_step = capsule_splat(run->along_step),
+                          .reach = capsule_splat(line->reach_pixels),
+                          .low = capsule_splat(run->edge),
+                          .high = capsule_splat(1.0f - run->edge)};
+}
+
+// The shares of four pixels of a run from its pixel `made` on. The run starts at the pixel `at` of the row
+EMBED_INLINE CapsuleInts capsule_shares(const CapsuleRow *row, const CapsuleFours *run, embed_u32 at, embed_u32 made)
+{
     const CapsuleFloats steps = {0.0f, 1.0f, 2.0f, 3.0f};
-    const CapsuleFloats low = capsule_splat(line->edge);
-    const CapsuleFloats high = capsule_splat(1.0f - line->edge);
     const CapsuleFloats step = capsule_splat((float)made) + steps;
-    const CapsuleFloats beside = capsule_splat(run->beside) + (step * capsule_splat(run->beside_step));
-    const CapsuleFloats way = step * capsule_splat(run->along_step);
-    const CapsuleFloats over = __builtin_elementwise_max(
-        __builtin_elementwise_max(capsule_splat(run->before) - way, capsule_splat(run->past) + way),
-        capsule_splat(0.0f));
+    const CapsuleFloats beside = run->beside + (step * run->beside_step);
+    const CapsuleFloats way = step * run->along_step;
+    const CapsuleFloats over =
+        capsule_lanes_most(capsule_lanes_most(run->before - way, run->past + way), capsule_splat(0.0f));
     const CapsuleFloats distance = __builtin_elementwise_sqrt((beside * beside) + (over * over));
     // Past the first and the last share the float stays at a half, away from each edge. It is off by less than a
     // half there, and thus the share is right
-    const CapsuleFloats free =
-        ((capsule_splat(line->reach_pixels) - distance) * capsule_splat(256.0f)) + capsule_splat(0.5f);
+    const CapsuleFloats free = ((run->reach - distance) * capsule_splat(256.0f)) + capsule_splat(0.5f);
     const CapsuleFloats held =
-        __builtin_elementwise_min(__builtin_elementwise_max(free, capsule_splat(0.5f)), capsule_splat(256.5f));
+        capsule_lanes_least(capsule_lanes_most(free, capsule_splat(0.5f)), capsule_splat(256.5f));
     CapsuleInts shares = __builtin_convertvector(held, CapsuleInts);
     const CapsuleFloats rest = held - __builtin_convertvector(shares, CapsuleFloats);
-    const CapsuleInts near = (rest < low) | (rest > high);
+    const CapsuleInts near = (rest < run->low) | (rest > run->high);
     // the lanes do not decide a float beside the edge of a share
     const embed_u32 checked = ((near[0] | near[1] | near[2] | near[3]) != 0) ? 4u : 0u;
     for (embed_u32 lane = 0u; lane < checked; lane += 1u)
@@ -264,55 +302,17 @@ EMBED_INLINE CapsuleInts capsule_shares(const CapsuleRow *row, const CapsuleRun 
     return shares;
 }
 
-// The four pixels of a run from its pixel `made` on. The run starts at the pixel `at` of the row. The answer is 1 where
-// the four are whole
-EMBED_INLINE int capsule_four(const CapsuleRow *row, const CapsuleRun *run, embed_u32 at, embed_u32 made)
-{
-    const CapsuleInts shares = capsule_shares(row, run, at, made);
-    const CompositorBytes pixels = capsule_covered(row->color, shares);
-    __builtin_memcpy(row->pixels + at + made, &pixels, EMBED_SIZEOF(pixels));
-    // the shares are 256 at most, and the four are whole where their sum is
-    return (shares[0] + shares[1] + shares[2] + shares[3]) == (4 * (embed_i32)CAPSULE_SHARES);
-}
-
-// the pixels of a run four at a time, up to `count`. The answer is how many it made
+// the pixels of a run four at a time. The run starts at the pixel `at` of the row. The answer is how many it made
 static embed_u32 capsule_lanes(const CapsuleRow *row, const CapsuleRun *run, embed_u32 at, embed_u32 count)
 {
+    const CapsuleFours fours = capsule_fours(row->line, run);
     embed_u32 made = 0u;
     for (; (made + 4u) <= count; made += 4u)
     {
-        (void)capsule_four(row, run, at, made);
+        const CompositorBytes pixels = capsule_covered(row->color, capsule_shares(row, &fours, at, made));
+        __builtin_memcpy(row->pixels + at + made, &pixels, EMBED_SIZEOF(pixels));
     }
     return made;
-}
-
-// The pixels of a row of one run from both of its ends, up to the whole ones between them. `core` takes the first whole
-// pixel and the place past the last one, which the row does not write. It takes the count two times where no four
-// pixels from the left are whole, and the row then has each pixel
-static void capsule_row_cored(const CapsuleRow *row, embed_u32 core[2])
-{
-    const CapsuleRun run = capsule_run(row, 0u);
-    embed_u32 left = 0u;
-    int whole = 0;
-    while (!whole && ((left + 4u) <= row->count))
-    {
-        whole = capsule_four(row, &run, 0u, left);
-        left += 4u;
-    }
-    embed_u32 right = row->count;
-    int ended = 0;
-    while (whole && !ended && (right >= (left + 4u)))
-    {
-        right -= 4u;
-        ended = capsule_four(row, &run, 0u, right);
-    }
-    core[0] = ended ? (left - 4u) : row->count;
-    core[1] = ended ? (right + 4u) : row->count;
-    // the pixels that no four reached, where no four from the right are whole
-    for (embed_u32 at = left; !ended && (at < right); at += 1u)
-    {
-        row->pixels[at] = compositor_covered(row->color, capsule_share_one(row, &run, at, (float)at));
-    }
 }
 #endif
 
@@ -343,42 +343,6 @@ static void capsule_row_made(const CapsuleRow *row, int lanes)
     }
 }
 
-// The pixels of the row from both of its ends, and the whole pixels between them in `core`, as capsule_row_cored gives
-// them. A target with no lanes, a row of more than one run and a capsule with a wide edge make each pixel
-static void capsule_row_parted(const CapsuleRow *row, embed_u32 core[2])
-{
-#if CAPSULE_VECTOR
-    if ((row->count <= CAPSULE_RUN) && (row->line->edge < 0.5f))
-    {
-        capsule_row_cored(row, core);
-        return;
-    }
-#endif
-    capsule_row_made(row, 1);
-    core[0] = row->count;
-    core[1] = row->count;
-}
-
-// The opaque color `color` over `count` pixels at `place`, as the blend row puts it there. A deep channel keeps one
-// unit of a target that is not 0, as the product of the blend rounds down
-static void capsule_solid(const CompositorPlace *place, embed_u32 from, embed_u32 count, embed_u32 color)
-{
-    if (place->deep == EMBED_NULL)
-    {
-        for (embed_u32 at = 0u; at < count; at += 1u)
-        {
-            place->pixels[from + at] = color;
-        }
-        return;
-    }
-    const embed_u64 lifted = compositor_deep(color);
-    embed_u64 *const deep = place->deep + from;
-    for (embed_u32 at = 0u; at < count; at += 1u)
-    {
-        deep[at] = lifted + compositor_deep_left(deep[at]);
-    }
-}
-
 // a place of a row in pixels as units
 EMBED_INLINE embed_i64 capsule_units(float place)
 {
@@ -397,17 +361,7 @@ static void capsule_row_given(const CompositorCapsuleRowCfg *args, int lanes)
                             .count = args->count,
                             .color = args->color,
                             .pixels = args->pixels};
-    if (!lanes)
-    {
-        capsule_row_made(&row, 0);
-        return;
-    }
-    embed_u32 core[2];
-    capsule_row_parted(&row, core);
-    for (embed_u32 at = core[0]; at < core[1]; at += 1u)
-    {
-        args->pixels[at] = args->color;
-    }
+    capsule_row_made(&row, lanes);
 }
 
 void compositor_capsule_row_scalar(const CompositorCapsuleRowCfg *args)
@@ -460,9 +414,10 @@ static int capsule_span(const CapsuleLine *line, embed_i64 y, embed_i32 span[2])
 static void capsule_row_deep(const CapsuleRow *row, embed_u64 *deep)
 {
     const CapsuleRun run = capsule_run(row, 0u);
+    const CapsuleFours fours = capsule_fours(row->line, &run);
     for (embed_u32 at = 0u; at < row->count; at += 4u)
     {
-        const CompositorBytes pixels = capsule_covered(row->color, capsule_shares(row, &run, 0u, at));
+        const CompositorBytes pixels = capsule_covered(row->color, capsule_shares(row, &fours, 0u, at));
         CompositorDeeps low;
         CompositorDeeps high;
         __builtin_memcpy(&low, deep + at, EMBED_SIZEOF(low));
@@ -526,39 +481,18 @@ void compositor_capsule_draw(const CompositorDrawCfg *args)
 #endif
         // the part lies inside the tile: its row is a tile's at most, and no place here is negative
         const embed_u32 count = (embed_u32)(last - first + 1);
-        embed_u32 core[2];
-        capsule_row_parted(&(CapsuleRow){.line = &line,
-                                         .x = ((embed_i64)first * CAPSULE_PIXEL) + CAPSULE_HALF,
-                                         .y = y,
-                                         .count = count,
-                                         .color = command->color,
-                                         .pixels = colors},
-                           core);
-        const int opaque = (command->color >> 24u) == 255u;
-        for (embed_u32 at = core[0]; !opaque && (at < core[1]); at += 1u)
-        {
-            colors[at] = command->color;
-        }
+        capsule_row_made(&(CapsuleRow){.line = &line,
+                                       .x = ((embed_i64)first * CAPSULE_PIXEL) + CAPSULE_HALF,
+                                       .y = y,
+                                       .count = count,
+                                       .color = command->color,
+                                       .pixels = colors},
+                         1);
         const CompositorPlace place = compositor_place(args, first, row);
-        // an opaque core parts the row in two, and any other row is one part
-        const embed_u32 parts[2][2] = {{0u, opaque ? core[0] : count}, {opaque ? core[1] : count, count}};
-        for (embed_u32 at = 0u; at < 2u; at += 1u)
-        {
-            const embed_u32 from = parts[at][0];
-            const CompositorPlace part = {.pixels = (place.pixels != EMBED_NULL) ? (place.pixels + from) : EMBED_NULL,
-                                          .deep = (place.deep != EMBED_NULL) ? (place.deep + from) : EMBED_NULL};
-            if (parts[at][1] > from)
-            {
-                compositor_place_row(&part, &(CompositorBlendCfg){.source = colors + from,
-                                                                  .count = parts[at][1] - from,
-                                                                  .light = COMPOSITOR_LIGHT_NONE,
-                                                                  .dark = COMPOSITOR_DARK_NONE,
-                                                                  .mode = COMPOSITOR_NORMAL});
-            }
-        }
-        if (opaque && (core[1] > core[0]))
-        {
-            capsule_solid(&place, core[0], core[1] - core[0], command->color);
-        }
+        compositor_place_row(&place, &(CompositorBlendCfg){.source = colors,
+                                                           .count = count,
+                                                           .light = COMPOSITOR_LIGHT_NONE,
+                                                           .dark = COMPOSITOR_DARK_NONE,
+                                                           .mode = COMPOSITOR_NORMAL});
     }
 }
