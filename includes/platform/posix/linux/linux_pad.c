@@ -218,7 +218,7 @@ static void linux_pad_events(unsigned int pad)
 // overflowed asks for a scan of the folder
 static void linux_pads_noticed(void)
 {
-    _Alignas(KernelNotice) unsigned char notices[4096];
+    EMBED_ALIGN(EMBED_ALIGNOF(KernelNotice)) unsigned char notices[4096];
     kernel_ssize got = kernel_read(s_pads.notify, notices, EMBED_SIZEOF(notices));
     while (got > 0)
     {

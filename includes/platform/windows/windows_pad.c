@@ -31,7 +31,7 @@ typedef struct
 {
     unsigned int count;
     GamepadElement elements[GAMEPAD_ELEMENTS];
-    _Alignas(16) unsigned char parsed[WINDOWS_PAD_PARSED_BYTES];
+    EMBED_ALIGN(MMGR_ALIGN_BYTES) unsigned char parsed[WINDOWS_PAD_PARSED_BYTES];
 } WindowsPadDevice;
 
 // The pads: 1 where the window reads them, the window, the pads of the system, and a device for each pad. Then the
