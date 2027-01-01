@@ -209,10 +209,24 @@ EMBED_INLINE embed_u32 capsule_share_one(const CapsuleRow *row, const CapsuleRun
 // four floats, and four whole numbers
 typedef float CapsuleFloats EMBED_VECTOR(16);
 typedef embed_i32 CapsuleInts EMBED_VECTOR(16);
+typedef unsigned short CapsuleShorts EMBED_VECTOR(8);
 
 EMBED_INLINE CapsuleFloats capsule_splat(float value)
 {
     return (CapsuleFloats){value, value, value, value};
+}
+
+// The four pixels of `color` by the four shares `shares`, as compositor_covered gives each. A share of 256 gives the
+// color itself, and thus no pixel takes a branch
+EMBED_INLINE CompositorBytes capsule_covered(embed_u32 color, CapsuleInts shares)
+{
+    const CompositorWords four = {color, color, color, color};
+    const CompositorWide channels = __builtin_convertvector((CompositorBytes)four, CompositorWide);
+    // a share lies from 0 to 256, and its product with a channel fits 16 bits
+    const CapsuleShorts narrow = __builtin_convertvector(shares, CapsuleShorts);
+    const CompositorWide spread =
+        __builtin_shufflevector(narrow, narrow, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3);
+    return __builtin_convertvector((channels * spread) >> (unsigned short)8u, CompositorBytes);
 }
 
 // The four pixels of a run from its pixel `made` on. The run starts at the pixel `at` of the row. The answer is 1 where
@@ -223,38 +237,35 @@ EMBED_INLINE int capsule_four(const CapsuleRow *row, const CapsuleRun *run, embe
     const CapsuleFloats steps = {0.0f, 1.0f, 2.0f, 3.0f};
     const CapsuleFloats low = capsule_splat(line->edge);
     const CapsuleFloats high = capsule_splat(1.0f - line->edge);
-    embed_u32 least = CAPSULE_SHARES;
+    const CapsuleFloats step = capsule_splat((float)made) + steps;
+    const CapsuleFloats beside = capsule_splat(run->beside) + (step * capsule_splat(run->beside_step));
+    const CapsuleFloats way = step * capsule_splat(run->along_step);
+    const CapsuleFloats over = __builtin_elementwise_max(
+        __builtin_elementwise_max(capsule_splat(run->before) - way, capsule_splat(run->past) + way),
+        capsule_splat(0.0f));
+    const CapsuleFloats distance = __builtin_elementwise_sqrt((beside * beside) + (over * over));
+    // Past the first and the last share the float stays at a half, away from each edge. It is off by less than a
+    // half there, and thus the share is right
+    const CapsuleFloats free =
+        ((capsule_splat(line->reach_pixels) - distance) * capsule_splat(256.0f)) + capsule_splat(0.5f);
+    const CapsuleFloats held =
+        __builtin_elementwise_min(__builtin_elementwise_max(free, capsule_splat(0.5f)), capsule_splat(256.5f));
+    CapsuleInts shares = __builtin_convertvector(held, CapsuleInts);
+    const CapsuleFloats rest = held - __builtin_convertvector(shares, CapsuleFloats);
+    const CapsuleInts near = (rest < low) | (rest > high);
+    // a float beside the edge of a share is the one case that the lanes do not decide
+    const embed_u32 checked = ((near[0] | near[1] | near[2] | near[3]) != 0) ? 4u : 0u;
+    for (embed_u32 lane = 0u; lane < checked; lane += 1u)
     {
-        const CapsuleFloats step = capsule_splat((float)made) + steps;
-        const CapsuleFloats beside = capsule_splat(run->beside) + (step * capsule_splat(run->beside_step));
-        const CapsuleFloats way = step * capsule_splat(run->along_step);
-        const CapsuleFloats over = __builtin_elementwise_max(
-            __builtin_elementwise_max(capsule_splat(run->before) - way, capsule_splat(run->past) + way),
-            capsule_splat(0.0f));
-        const CapsuleFloats distance = __builtin_elementwise_sqrt((beside * beside) + (over * over));
-        // Past the first and the last share the float stays at a half, away from each edge. It is off by less than a
-        // half there, and thus the share is right
-        const CapsuleFloats free =
-            ((capsule_splat(line->reach_pixels) - distance) * capsule_splat(256.0f)) + capsule_splat(0.5f);
-        const CapsuleFloats held =
-            __builtin_elementwise_min(__builtin_elementwise_max(free, capsule_splat(0.5f)), capsule_splat(256.5f));
-        const CapsuleInts shares = __builtin_convertvector(held, CapsuleInts);
-        const CapsuleFloats rest = held - __builtin_convertvector(shares, CapsuleFloats);
-        const CapsuleInts near = (rest < low) | (rest > high);
-        const int checked = (near[0] | near[1] | near[2] | near[3]) != 0;
-        for (embed_u32 lane = 0u; lane < 4u; lane += 1u)
-        {
-            // a share lies from 0 to 256
-            embed_u32 share = (embed_u32)shares[lane];
-            if (checked && (near[lane] != 0))
-            {
-                share = capsule_share_checked(row, at + made + lane, share);
-            }
-            row->pixels[at + made + lane] = compositor_covered(row->color, share);
-            least = (share < least) ? share : least;
-        }
+        // a share lies from 0 to 256
+        shares[lane] = (near[lane] != 0)
+                           ? (embed_i32)capsule_share_checked(row, at + made + lane, (embed_u32)shares[lane])
+                           : shares[lane];
     }
-    return least == CAPSULE_SHARES;
+    const CompositorBytes pixels = capsule_covered(row->color, shares);
+    __builtin_memcpy(row->pixels + at + made, &pixels, EMBED_SIZEOF(pixels));
+    // the shares are 256 at most, and the four are whole where their sum is
+    return (shares[0] + shares[1] + shares[2] + shares[3]) == (4 * (embed_i32)CAPSULE_SHARES);
 }
 
 // the pixels of a run four at a time, up to `count`. The answer is how many it made
