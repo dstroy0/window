@@ -73,6 +73,19 @@ extern id const NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification;
 #define SYSTEM_KEY_BACKSPACE 0x33u
 #define SYSTEM_KEY_ESCAPE 0x35u
 #define SYSTEM_KEY_KEYPAD_ENTER 0x4cu
+#define SYSTEM_KEY_KEYPAD_DECIMAL 0x41u
+#define SYSTEM_KEY_KEYPAD_MULTIPLY 0x43u
+#define SYSTEM_KEY_KEYPAD_DIVIDE 0x4bu
+#define SYSTEM_KEY_KEYPAD_0 0x52u
+#define SYSTEM_KEY_KEYPAD_1 0x53u
+#define SYSTEM_KEY_KEYPAD_2 0x54u
+#define SYSTEM_KEY_KEYPAD_3 0x55u
+#define SYSTEM_KEY_KEYPAD_4 0x56u
+#define SYSTEM_KEY_KEYPAD_5 0x57u
+#define SYSTEM_KEY_KEYPAD_6 0x58u
+#define SYSTEM_KEY_KEYPAD_7 0x59u
+#define SYSTEM_KEY_KEYPAD_8 0x5bu
+#define SYSTEM_KEY_KEYPAD_9 0x5cu
 #define SYSTEM_KEY_CONTEXT_MENU 0x6eu
 #define SYSTEM_KEY_HELP 0x72u
 #define SYSTEM_KEY_HOME 0x73u
@@ -582,7 +595,20 @@ EMBED_INLINE int system_key_named(const SystemMacCtx *args)
                    {SYSTEM_KEY_ESCAPE, "Escape"},
                    {SYSTEM_KEY_SPACE, "Space"},
                    {SYSTEM_KEY_HELP, "Insert"},
-                   {SYSTEM_KEY_CONTEXT_MENU, "ContextMenu"}};
+                   {SYSTEM_KEY_CONTEXT_MENU, "ContextMenu"},
+                   {SYSTEM_KEY_KEYPAD_DECIMAL, "NumpadDecimal"},
+                   {SYSTEM_KEY_KEYPAD_MULTIPLY, "NumpadMultiply"},
+                   {SYSTEM_KEY_KEYPAD_DIVIDE, "NumpadDivide"},
+                   {SYSTEM_KEY_KEYPAD_0, "Numpad0"},
+                   {SYSTEM_KEY_KEYPAD_1, "Numpad1"},
+                   {SYSTEM_KEY_KEYPAD_2, "Numpad2"},
+                   {SYSTEM_KEY_KEYPAD_3, "Numpad3"},
+                   {SYSTEM_KEY_KEYPAD_4, "Numpad4"},
+                   {SYSTEM_KEY_KEYPAD_5, "Numpad5"},
+                   {SYSTEM_KEY_KEYPAD_6, "Numpad6"},
+                   {SYSTEM_KEY_KEYPAD_7, "Numpad7"},
+                   {SYSTEM_KEY_KEYPAD_8, "Numpad8"},
+                   {SYSTEM_KEY_KEYPAD_9, "Numpad9"}};
     // the key codes of F1 to F12, in order
     static const unsigned short s_functions[12] = {0x7au, 0x78u, 0x63u, 0x76u, 0x60u, 0x61u,
                                                    0x62u, 0x64u, 0x65u, 0x6du, 0x67u, 0x6fu};

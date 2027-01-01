@@ -213,6 +213,23 @@
 #define SYSTEM_XK_KP_ENTER 0xff8du
 #define SYSTEM_XK_KP_ADD 0xffabu
 #define SYSTEM_XK_KP_SUBTRACT 0xffadu
+// the keys of the number pad, whose first keysym is that of no Num Lock
+#define SYSTEM_XK_KP_INSERT 0xff9eu
+#define SYSTEM_XK_KP_END 0xff9cu
+#define SYSTEM_XK_KP_DOWN 0xff99u
+#define SYSTEM_XK_KP_PAGE_DOWN 0xff9bu
+#define SYSTEM_XK_KP_LEFT 0xff96u
+#define SYSTEM_XK_KP_BEGIN 0xff9du
+#define SYSTEM_XK_KP_RIGHT 0xff98u
+#define SYSTEM_XK_KP_HOME 0xff95u
+#define SYSTEM_XK_KP_UP 0xff97u
+#define SYSTEM_XK_KP_PAGE_UP 0xff9au
+#define SYSTEM_XK_KP_DELETE 0xff9fu
+#define SYSTEM_XK_KP_DECIMAL 0xffaeu
+#define SYSTEM_XK_KP_MULTIPLY 0xffaau
+#define SYSTEM_XK_KP_DIVIDE 0xffafu
+#define SYSTEM_XK_KP_0 0xffb0u
+#define SYSTEM_XK_KP_9 0xffb9u
 #define SYSTEM_XK_F1 0xffbeu
 #define SYSTEM_XK_F12 0xffc9u
 #define SYSTEM_XK_SHIFT_L 0xffe1u

@@ -26,13 +26,40 @@ static int wayland_key_named(const SystemWaylandCtx *args)
     {
         embed_u32 key;
         const char *name;
-    } s_named[] = {{SYSTEM_XK_LEFT, "Left"},      {SYSTEM_XK_RIGHT, "Right"},        {SYSTEM_XK_UP, "Up"},
-                   {SYSTEM_XK_DOWN, "Down"},      {SYSTEM_XK_HOME, "Home"},          {SYSTEM_XK_END, "End"},
-                   {SYSTEM_XK_PAGE_UP, "PageUp"}, {SYSTEM_XK_PAGE_DOWN, "PageDown"}, {SYSTEM_XK_BACKSPACE, "Backspace"},
-                   {SYSTEM_XK_DELETE, "Delete"},  {SYSTEM_XK_RETURN, "Enter"},       {SYSTEM_XK_KP_ENTER, "Enter"},
-                   {SYSTEM_XK_TAB, "Tab"},        {SYSTEM_XK_ISO_LEFT_TAB, "Tab"},   {SYSTEM_XK_ESCAPE, "Escape"},
-                   {SYSTEM_XK_SPACE, "Space"},    {SYSTEM_XK_INSERT, "Insert"},      {SYSTEM_XK_MENU, "ContextMenu"},
-                   {SYSTEM_XK_KP_ADD, "+"},       {SYSTEM_XK_KP_SUBTRACT, "-"}};
+    } s_named[] = {{SYSTEM_XK_LEFT, "Left"},
+                   {SYSTEM_XK_RIGHT, "Right"},
+                   {SYSTEM_XK_UP, "Up"},
+                   {SYSTEM_XK_DOWN, "Down"},
+                   {SYSTEM_XK_HOME, "Home"},
+                   {SYSTEM_XK_END, "End"},
+                   {SYSTEM_XK_PAGE_UP, "PageUp"},
+                   {SYSTEM_XK_PAGE_DOWN, "PageDown"},
+                   {SYSTEM_XK_BACKSPACE, "Backspace"},
+                   {SYSTEM_XK_DELETE, "Delete"},
+                   {SYSTEM_XK_RETURN, "Enter"},
+                   {SYSTEM_XK_KP_ENTER, "Enter"},
+                   {SYSTEM_XK_TAB, "Tab"},
+                   {SYSTEM_XK_ISO_LEFT_TAB, "Tab"},
+                   {SYSTEM_XK_ESCAPE, "Escape"},
+                   {SYSTEM_XK_SPACE, "Space"},
+                   {SYSTEM_XK_INSERT, "Insert"},
+                   {SYSTEM_XK_MENU, "ContextMenu"},
+                   {SYSTEM_XK_KP_ADD, "+"},
+                   {SYSTEM_XK_KP_SUBTRACT, "-"},
+                   {SYSTEM_XK_KP_INSERT, "Numpad0"},
+                   {SYSTEM_XK_KP_END, "Numpad1"},
+                   {SYSTEM_XK_KP_DOWN, "Numpad2"},
+                   {SYSTEM_XK_KP_PAGE_DOWN, "Numpad3"},
+                   {SYSTEM_XK_KP_LEFT, "Numpad4"},
+                   {SYSTEM_XK_KP_BEGIN, "Numpad5"},
+                   {SYSTEM_XK_KP_RIGHT, "Numpad6"},
+                   {SYSTEM_XK_KP_HOME, "Numpad7"},
+                   {SYSTEM_XK_KP_UP, "Numpad8"},
+                   {SYSTEM_XK_KP_PAGE_UP, "Numpad9"},
+                   {SYSTEM_XK_KP_DELETE, "NumpadDecimal"},
+                   {SYSTEM_XK_KP_DECIMAL, "NumpadDecimal"},
+                   {SYSTEM_XK_KP_MULTIPLY, "NumpadMultiply"},
+                   {SYSTEM_XK_KP_DIVIDE, "NumpadDivide"}};
     const embed_u32 key = args->key;
     for (unsigned int at = 0u; at < EMBED_SIZEOF(s_named) / EMBED_SIZEOF(s_named[0]); at += 1u)
     {
@@ -41,6 +68,12 @@ static int wayland_key_named(const SystemWaylandCtx *args)
             mmgr_line_put(args->line, s_named[at].name);
             return 1;
         }
+    }
+    if ((key >= SYSTEM_XK_KP_0) && (key <= SYSTEM_XK_KP_9))
+    {
+        mmgr_line_put(args->line, "Numpad");
+        mmgr_line_ch(args->line, (char)((key - SYSTEM_XK_KP_0) + '0'));
+        return 1;
     }
     if ((key >= SYSTEM_XK_F1) && (key <= SYSTEM_XK_F12))
     {
