@@ -9,6 +9,7 @@
 // a box with a side past 32767 pixels records nothing
 #include "../../../window_check.h"
 #include "graphics/compositor/compositor.h"
+#include "graphics/compositor/compositor_internal.h"
 
 #define TEST_WIDTH 128u
 #define TEST_HEIGHT 64u
@@ -243,6 +244,67 @@ static void long_shares_checked(void)
     cli_check((wrong == 0u) && (between > 10000u), "each share of a long capsule is right at its sides and its ends");
 }
 
+// Capsules of many sizes over each other, some with alpha, against the same capsules from the scalar row and the deep
+// blend of each pixel. The two have the same pixels
+static void drawn_checked(void)
+{
+    static embed_u64 deep[TEST_WIDTH * TEST_HEIGHT];
+    unsigned int state = 41u;
+    unsigned int wrong = 0u;
+    for (unsigned int turn = 0u; turn < 40u; turn += 1u)
+    {
+        for (unsigned int at = 0u; at < (TEST_WIDTH * TEST_HEIGHT); at += 1u)
+        {
+            deep[at] = compositor_deep(0xff000000u);
+        }
+        EMBED_CALL(compositor_compositor_record.begin, CompositorLayerCfg, .compositor = &s_compositor, .surface = 0u,
+                   .layer = COMPOSITOR_CONTENT);
+        for (unsigned int at = 0u; at < 24u; at += 1u)
+        {
+            // each place is a multiple of 1/16 of a pixel, which a float holds
+            float place[4];
+            for (unsigned int part = 0u; part < 4u; part += 1u)
+            {
+                place[part] = ((float)drawn(&state, ((part % 2u) == 0u) ? 2400u : 1400u) / 16.0f) - 10.0f;
+            }
+            const float radius = (float)drawn(&state, 260u) / 16.0f;
+            const embed_u32 alpha = ((at % 3u) == 0u) ? (embed_u32)drawn(&state, 256u) : 255u;
+            const embed_u32 share = alpha + (alpha >> 7u);
+            const embed_u32 color =
+                compositor_covered(0xff000000u | ((embed_u32)drawn(&state, 256u) << 16u) |
+                                       ((embed_u32)drawn(&state, 256u) << 8u) | (embed_u32)drawn(&state, 256u),
+                                   share);
+            (void)EMBED_CALL(compositor_compositor_record.capsule, CompositorCapsuleCfg, .compositor = &s_compositor,
+                             .surface = 0u, .layer = COMPOSITOR_CONTENT, .x0 = (embed_i32)(place[0] * 65536.0f),
+                             .y0 = (embed_i32)(place[1] * 65536.0f), .x1 = (embed_i32)(place[2] * 65536.0f),
+                             .y1 = (embed_i32)(place[3] * 65536.0f), .radius = (embed_i32)(radius * 65536.0f),
+                             .color = color);
+            for (unsigned int row = 0u; row < TEST_HEIGHT; row += 1u)
+            {
+                static embed_u32 scalar[TEST_WIDTH];
+                EMBED_CALL(compositor_capsule_table.row_scalar, CompositorCapsuleRowCfg, .pixels = scalar,
+                           .count = TEST_WIDTH, .x = 0.5f, .y = (float)row + 0.5f, .from_x = place[0],
+                           .from_y = place[1], .to_x = place[2], .to_y = place[3], .radius = radius, .color = color);
+                for (unsigned int column = 0u; column < TEST_WIDTH; column += 1u)
+                {
+                    embed_u64 *const pixel_deep = &deep[(row * TEST_WIDTH) + column];
+                    *pixel_deep = compositor_deep_over_one(*pixel_deep, scalar[column]);
+                }
+            }
+        }
+        (void)EMBED_CALL(compositor_compositor_record.end, CompositorLayerCfg, .compositor = &s_compositor,
+                         .surface = 0u, .layer = COMPOSITOR_CONTENT);
+        Raster raster = {TEST_WIDTH, TEST_HEIGHT, s_pixels, EMBED_NULL, 0ULL, 0ULL, {0, 0, 0, 0}};
+        (void)EMBED_CALL(compositor_compositor.compose, CompositorComposeCfg, .compositor = &s_compositor,
+                         .surface = 0u, .raster = &raster);
+        for (unsigned int at = 0u; at < (TEST_WIDTH * TEST_HEIGHT); at += 1u)
+        {
+            wrong += (s_pixels[at] != compositor_deep_rounded(deep[at])) ? 1u : 0u;
+        }
+    }
+    cli_check(wrong == 0u, "capsules over each other have the pixels of the scalar row and the scalar blend");
+}
+
 static void refusals_checked(void)
 {
     embed_u32 marked = 0u;
@@ -276,6 +338,7 @@ void test_compositor_capsule_checks(void)
     rows_checked();
     shares_checked();
     long_shares_checked();
+    drawn_checked();
     refusals_checked();
     window_checks_ended();
 }

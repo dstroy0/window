@@ -64,8 +64,8 @@ EMBED_INLINE embed_u32 compositor_surfaces(const CompositorLimitsCfg *limits)
                                                                                   : limits->surfaces;
 }
 
-// the bytes of one surface's part of the block: its bits, its ring, its pool indices, its commands, the tiles of its
-// commands and its runs' glyphs, each part aligned
+// The bytes of one surface's part of the block, each part aligned. They are its bits, its ring and its pool indices.
+// Then come its commands, the tiles of its commands, and its runs' glyphs
 EMBED_INLINE embed_u64 compositor_surface_bytes(const CompositorCtx *args)
 {
     const embed_u64 cells = EMBED_CALL(compositor_cells_max, CompositorCtx, .limits = args->limits);
@@ -1333,9 +1333,9 @@ int compositor_part_draw(const CompositorPartCfg *args)
 // The top bit of each 16 bits of a word of tiles, which no number of a tile has
 #define COMPOSITOR_BOX_TOPS 0x8000800080008000ULL
 
-// The tiles of a command in one word of four numbers of 16 bits: its left, its top, and its right and its bottom
-// counted down from COMPOSITOR_BOX_MOST. A tile is in the box where each number of the tile is as great as that of the
-// box. One subtraction tests the four, as the top bit of a number stays where the number did not go below 0
+// The tiles of a command in one word of four numbers of 16 bits. They are its left and its top, then its right and its
+// bottom counted down from COMPOSITOR_BOX_MOST. A tile is in the box where each number of the tile is as great as that
+// of the box. One subtraction tests the four, as the top bit of a number stays where the number did not go below 0
 #define COMPOSITOR_BOX_MOST 0x7fffu
 EMBED_INLINE embed_u64 compositor_box_packed(embed_u32 left, embed_u32 top, embed_u32 right, embed_u32 bottom)
 {

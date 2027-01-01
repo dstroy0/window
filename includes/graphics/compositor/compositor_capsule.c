@@ -11,7 +11,11 @@
 // each share is the greatest one whose threshold holds the distance, whatever the lanes are
 //
 // A row of a tile goes over the columns that the capsule can reach on that row alone. The shares of those columns go
-// into a row of colors, and the blend row puts that row over the target
+// into a row of colors, and the blend row puts that row over the target.
+//
+// A capsule is convex, and so is the part of it where the share is 256. Thus the whole pixels of a row lie side by
+// side. The row makes its shares from the left until four of them are whole, and then from the right. Each pixel
+// between the two is whole, and it takes no root. A color with no alpha to blend goes straight over those pixels
 #include "base/arith/arith.h"
 #include "compositor_internal.h"
 
@@ -41,7 +45,8 @@ __extension__ typedef unsigned __int128 CapsuleSquare;
 // half a pixel. `far` is the threshold of the share 1.
 //
 // Then come the way as a unit and its length in pixels, for the lanes. A capsule of no length has the way across.
-// `edge` is how near to the edge of a share a float has to lie for the check
+// `slope` is the way across for each unit of the way down, 0 for a capsule that lies flat. `edge` is how near to the
+// edge of a share a float has to lie for the check
 typedef struct
 {
     embed_i64 from_x;
@@ -54,6 +59,7 @@ typedef struct
     double unit_x;
     double unit_y;
     double pixels;
+    double slope;
     float reach_pixels;
     float edge;
 } CapsuleLine;
@@ -103,6 +109,7 @@ static CapsuleLine capsule_line(const embed_i64 from[2], const embed_i64 to[2], 
     line.unit_x = (units > 0.0) ? (across / units) : 1.0;
     line.unit_y = (units > 0.0) ? (down / units) : 0.0;
     line.pixels = units / (double)CAPSULE_PIXEL;
+    line.slope = (line.way_y != 0) ? arith_abs(across / down) : 0.0;
     line.reach_pixels = (float)line.reach / (float)CAPSULE_PIXEL;
     line.edge = (line.reach_pixels + (float)(2u * CAPSULE_RUN)) * CAPSULE_OFF;
     return line;
@@ -208,15 +215,15 @@ EMBED_INLINE CapsuleFloats capsule_splat(float value)
     return (CapsuleFloats){value, value, value, value};
 }
 
-// the pixels of a run four at a time, up to `count`. The answer is how many it made
-static embed_u32 capsule_lanes(const CapsuleRow *row, const CapsuleRun *run, embed_u32 at, embed_u32 count)
+// The four pixels of a run from its pixel `made` on. The run starts at the pixel `at` of the row. The answer is 1 where
+// the four are whole
+EMBED_INLINE int capsule_four(const CapsuleRow *row, const CapsuleRun *run, embed_u32 at, embed_u32 made)
 {
     const CapsuleLine *const line = row->line;
     const CapsuleFloats steps = {0.0f, 1.0f, 2.0f, 3.0f};
     const CapsuleFloats low = capsule_splat(line->edge);
     const CapsuleFloats high = capsule_splat(1.0f - line->edge);
-    embed_u32 made = 0u;
-    for (; (made + 4u) <= count; made += 4u)
+    embed_u32 least = CAPSULE_SHARES;
     {
         const CapsuleFloats step = capsule_splat((float)made) + steps;
         const CapsuleFloats beside = capsule_splat(run->beside) + (step * capsule_splat(run->beside_step));
@@ -244,9 +251,50 @@ static embed_u32 capsule_lanes(const CapsuleRow *row, const CapsuleRun *run, emb
                 share = capsule_share_checked(row, at + made + lane, share);
             }
             row->pixels[at + made + lane] = compositor_covered(row->color, share);
+            least = (share < least) ? share : least;
         }
     }
+    return least == CAPSULE_SHARES;
+}
+
+// the pixels of a run four at a time, up to `count`. The answer is how many it made
+static embed_u32 capsule_lanes(const CapsuleRow *row, const CapsuleRun *run, embed_u32 at, embed_u32 count)
+{
+    embed_u32 made = 0u;
+    for (; (made + 4u) <= count; made += 4u)
+    {
+        (void)capsule_four(row, run, at, made);
+    }
     return made;
+}
+
+// The pixels of a row of one run from both of its ends, up to the whole ones between them. `core` takes the first whole
+// pixel and the place past the last one, which the row does not write. It takes the count two times where no four
+// pixels from the left are whole, and the row then has each pixel
+static void capsule_row_cored(const CapsuleRow *row, embed_u32 core[2])
+{
+    const CapsuleRun run = capsule_run(row, 0u);
+    embed_u32 left = 0u;
+    int whole = 0;
+    while (!whole && ((left + 4u) <= row->count))
+    {
+        whole = capsule_four(row, &run, 0u, left);
+        left += 4u;
+    }
+    embed_u32 right = row->count;
+    int ended = 0;
+    while (whole && !ended && (right >= (left + 4u)))
+    {
+        right -= 4u;
+        ended = capsule_four(row, &run, 0u, right);
+    }
+    core[0] = ended ? (left - 4u) : row->count;
+    core[1] = ended ? (right + 4u) : row->count;
+    // the pixels that no four reached, where no four from the right are whole
+    for (embed_u32 at = left; !ended && (at < right); at += 1u)
+    {
+        row->pixels[at] = compositor_covered(row->color, capsule_share_one(row, &run, at, (float)at));
+    }
 }
 #endif
 
@@ -277,6 +325,44 @@ static void capsule_row_made(const CapsuleRow *row, int lanes)
     }
 }
 
+// The pixels of the row from both of its ends, and the whole pixels between them in `core`, as capsule_row_cored gives
+// them. A target with no lanes, a row of more than one run and a capsule with a wide edge make each pixel
+static void capsule_row_parted(const CapsuleRow *row, embed_u32 core[2])
+{
+#if CAPSULE_VECTOR
+    if ((row->count <= CAPSULE_RUN) && (row->line->edge < 0.5f))
+    {
+        capsule_row_cored(row, core);
+        return;
+    }
+#endif
+    capsule_row_made(row, 1);
+    core[0] = row->count;
+    core[1] = row->count;
+}
+
+// The opaque color `color` over `count` pixels at `place`, as the blend row puts it there. A deep channel keeps one
+// unit of a target that is not 0, as the product of the blend rounds down
+static void capsule_solid(const CompositorPlace *place, embed_u32 from, embed_u32 count, embed_u32 color)
+{
+    if (place->deep == EMBED_NULL)
+    {
+        for (embed_u32 at = 0u; at < count; at += 1u)
+        {
+            place->pixels[from + at] = color;
+        }
+        return;
+    }
+    const embed_u64 lifted = compositor_deep(color);
+    embed_u64 *const deep = place->deep + from;
+    for (embed_u32 at = 0u; at < count; at += 1u)
+    {
+        // the top bit of each 16 bits is 1 where they are not 0
+        const embed_u64 some = deep[at] | ((deep[at] & 0x7fff7fff7fff7fffULL) + 0x7fff7fff7fff7fffULL);
+        deep[at] = lifted + ((some >> 15u) & 0x0001000100010001ULL);
+    }
+}
+
 // a place of a row in pixels as units
 EMBED_INLINE embed_i64 capsule_units(float place)
 {
@@ -289,13 +375,23 @@ static void capsule_row_given(const CompositorCapsuleRowCfg *args, int lanes)
     const embed_i64 from[2] = {capsule_units(args->from_x), capsule_units(args->from_y)};
     const embed_i64 to[2] = {capsule_units(args->to_x), capsule_units(args->to_y)};
     const CapsuleLine line = capsule_line(from, to, capsule_units(args->radius));
-    capsule_row_made(&(CapsuleRow){.line = &line,
-                                   .x = capsule_units(args->x),
-                                   .y = capsule_units(args->y),
-                                   .count = args->count,
-                                   .color = args->color,
-                                   .pixels = args->pixels},
-                     lanes);
+    const CapsuleRow row = {.line = &line,
+                            .x = capsule_units(args->x),
+                            .y = capsule_units(args->y),
+                            .count = args->count,
+                            .color = args->color,
+                            .pixels = args->pixels};
+    if (!lanes)
+    {
+        capsule_row_made(&row, 0);
+        return;
+    }
+    embed_u32 core[2];
+    capsule_row_parted(&row, core);
+    for (embed_u32 at = core[0]; at < core[1]; at += 1u)
+    {
+        args->pixels[at] = args->color;
+    }
 }
 
 void compositor_capsule_row_scalar(const CompositorCapsuleRowCfg *args)
@@ -326,9 +422,12 @@ static int capsule_span(const CapsuleLine *line, embed_i64 y, embed_i32 span[2])
     {
         return 0;
     }
-    // Each factor is below 2^31. The part across goes out to whole units
-    const embed_i64 first = (down != 0) ? ((start * across) / down) : 0;
-    const embed_i64 last = (down != 0) ? (((end * across) + down - 1) / down) : across;
+    // The product is off by far less than a unit, as its factors are below 2^31. The part across goes out past it by a
+    // unit at each side, and the columns hold each pixel that the capsule reaches
+    const embed_i64 near = (embed_i64)((double)start * line->slope) - 1;
+    const embed_i64 past = (embed_i64)((double)end * line->slope) + 2;
+    const embed_i64 first = ((down != 0) && (near > 0)) ? near : 0;
+    const embed_i64 last = ((down != 0) && (past < across)) ? past : across;
     const embed_i64 left = line->from_x + ((line->way_x < 0) ? -last : first) - line->reach;
     const embed_i64 right = line->from_x + ((line->way_x < 0) ? -first : last) + line->reach;
     // A shift of a number below 0 goes toward the lower one. The columns are the pixels whose middles lie in the part,
@@ -367,18 +466,39 @@ void compositor_capsule_draw(const CompositorDrawCfg *args)
         }
         // the part lies inside the tile: its row is a tile's at most, and no place here is negative
         const embed_u32 count = (embed_u32)(last - first + 1);
-        capsule_row_made(&(CapsuleRow){.line = &line,
-                                       .x = ((embed_i64)first * CAPSULE_PIXEL) + CAPSULE_HALF,
-                                       .y = y,
-                                       .count = count,
-                                       .color = command->color,
-                                       .pixels = colors},
-                         1);
+        embed_u32 core[2];
+        capsule_row_parted(&(CapsuleRow){.line = &line,
+                                         .x = ((embed_i64)first * CAPSULE_PIXEL) + CAPSULE_HALF,
+                                         .y = y,
+                                         .count = count,
+                                         .color = command->color,
+                                         .pixels = colors},
+                           core);
+        const int opaque = (command->color >> 24u) == 255u;
+        for (embed_u32 at = core[0]; !opaque && (at < core[1]); at += 1u)
+        {
+            colors[at] = command->color;
+        }
         const CompositorPlace place = compositor_place(args, first, row);
-        compositor_place_row(&place, &(CompositorBlendCfg){.source = colors,
-                                                           .count = count,
-                                                           .light = COMPOSITOR_LIGHT_NONE,
-                                                           .dark = COMPOSITOR_DARK_NONE,
-                                                           .mode = COMPOSITOR_NORMAL});
+        // an opaque core parts the row in two, and any other row is one part
+        const embed_u32 parts[2][2] = {{0u, opaque ? core[0] : count}, {opaque ? core[1] : count, count}};
+        for (embed_u32 at = 0u; at < 2u; at += 1u)
+        {
+            const embed_u32 from = parts[at][0];
+            const CompositorPlace part = {.pixels = (place.pixels != EMBED_NULL) ? (place.pixels + from) : EMBED_NULL,
+                                          .deep = (place.deep != EMBED_NULL) ? (place.deep + from) : EMBED_NULL};
+            if (parts[at][1] > from)
+            {
+                compositor_place_row(&part, &(CompositorBlendCfg){.source = colors + from,
+                                                                  .count = parts[at][1] - from,
+                                                                  .light = COMPOSITOR_LIGHT_NONE,
+                                                                  .dark = COMPOSITOR_DARK_NONE,
+                                                                  .mode = COMPOSITOR_NORMAL});
+            }
+        }
+        if (opaque && (core[1] > core[0]))
+        {
+            capsule_solid(&place, core[0], core[1] - core[0], command->color);
+        }
     }
 }
