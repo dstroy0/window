@@ -1326,7 +1326,7 @@ int compositor_part_draw(const CompositorPartCfg *args)
                    .deep = args->deep, .stride = args->stride, .rect = args->rect, .left = left, .top = top,
                    .right = right, .bottom = bottom);
     }
-    else if (command->type == COMPOSITOR_SPRITE)
+    else if (COMPOSITOR_MATRIXED(command->type))
     {
         EMBED_CALL(compositor_sprite_draw, CompositorDrawCfg, .compositor_read = args->compositor, .command = command,
                    .target = args->target, .deep = args->deep, .stride = args->stride, .rect = args->rect, .left = left,
@@ -1460,9 +1460,10 @@ static int compositor_layer_opaque(const Compositor *compositor, const Composito
 
 // The tile `cell` of the kept layer. Where the layer marked the tile, the code draws its pool tile again from the
 // commands of the layer. The layer sums in deep pixels, and it rounds to the bytes of the pool tile once. The code then
-// puts them over the tile. Where `bare` is 1, the pool tile is opaque and nothing lies below it. Its pixels then go
-// straight into the deep ones. A layer with no tile left in the pool rounds in the same way, row by row, and thus it
-// gives the same pixels
+// puts them over the tile. A layer with no tile left in the pool rounds in the same way, row by row, and thus it gives
+// the same pixels.
+//
+// Where `bare` is 1, the pool tile is opaque and nothing lies below it. Its pixels then go straight into the deep ones
 EMBED_INLINE void compositor_retained_compose(const CompositorCtx *args)
 {
     Compositor *const compositor = args->compositor;

@@ -1603,7 +1603,7 @@ int compositor_casters(const CompositorCastersCfg *args)
 static embed_u32 lamp_texel(const CompositorCommand *command, const CompositorImage *image, embed_i32 column,
                             embed_i32 row)
 {
-    if (command->type == COMPOSITOR_SPRITE)
+    if (COMPOSITOR_MATRIXED(command->type))
     {
         return compositor_sprite_texel(command, image, column, row);
     }
@@ -1626,7 +1626,7 @@ static embed_u32 lamp_texel(const CompositorCommand *command, const CompositorIm
 static const CompositorImage *lamp_image(const Compositor *compositor, const CompositorCommand *command,
                                          embed_u32 handle)
 {
-    const int mapped = (command->type == COMPOSITOR_REGION) || (command->type == COMPOSITOR_SPRITE);
+    const int mapped = (command->type == COMPOSITOR_REGION) || COMPOSITOR_MATRIXED(command->type);
     if (!mapped || (handle == 0u) || (handle > COMPOSITOR_IMAGES) ||
         (compositor->image[handle - 1u].pixels == EMBED_NULL))
     {
@@ -1648,7 +1648,7 @@ static void lamp_normal_ways(const CompositorCommand *command, float way[4])
     way[1] = diagonal ? over_y : 0.0f;
     way[2] = diagonal ? -over_x : 0.0f;
     way[3] = diagonal ? 0.0f : -over_y;
-    if (command->type == COMPOSITOR_SPRITE)
+    if (COMPOSITOR_MATRIXED(command->type))
     {
         // The columns of a matrix are those of its inverse turned a quarter, times its area. A record has an area. Thus
         // neither length is 0

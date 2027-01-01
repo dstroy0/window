@@ -8,7 +8,10 @@
 // The same sprite again marks no tile, and each field that changes marks its tiles. A matrix of no area draws nothing.
 // The lamps read the normal map and the mask of a sprite through its matrix. Its normals turn with it. A region with
 // the diagonal flip has the pixels, the normals and the mask of the sprite of the same turn. Last, sprites of many
-// matrices draw, and each pixel is the texel that a lamp reads there
+// matrices draw, and each pixel is the texel that a lamp reads there.
+//
+// A triangle covers the pixels that the fill of a mesh covers, and its colors are near those of the fill. Two triangles
+// that share a side cover no pixel twice and leave none. Each pixel is the texel that a lamp reads there
 #include "../../../window_check.h"
 #include "graphics/compositor/compositor.h"
 #include "graphics/compositor/compositor_internal.h"
@@ -390,6 +393,141 @@ static void rows_checked(void)
 }
 
 // the image `handle` of the check named: `pixels`, `width` by `height`
+// the next number below `most` of the generator `state`
+static unsigned int drawn(unsigned int *state, unsigned int most)
+{
+    *state = (*state * 1664525u) + 1013904223u;
+    return (unsigned int)(((unsigned long long)*state * most) >> 32u);
+}
+
+// The triangle of the corners `places` and the texels `texels` of the image `image` recorded in the content layer
+static int triangle_recorded(embed_u32 image, const embed_u32 *side, const float *places, const float *uvs,
+                             const embed_u32 *corners, embed_u32 filter, embed_u32 light)
+{
+    CompositorTriangleCfg call = {.compositor = &s_compositor,
+                                  .surface = 0u,
+                                  .layer = COMPOSITOR_CONTENT,
+                                  .image = image,
+                                  .width = side[0],
+                                  .height = side[1],
+                                  .filter = filter,
+                                  .light = light};
+    for (unsigned int at = 0u; at < 3u; at += 1u)
+    {
+        call.corners[at][0] = (double)places[2u * corners[at]];
+        call.corners[at][1] = (double)places[(2u * corners[at]) + 1u];
+        call.texels[at][0] = (double)uvs[2u * corners[at]] * side[0];
+        call.texels[at][1] = (double)uvs[(2u * corners[at]) + 1u] * side[1];
+    }
+    return compositor_compositor_record.triangle(&call);
+}
+
+// the most that a channel of `one` lies from the same channel of `other`
+static unsigned int apart_of(embed_u32 one, embed_u32 other)
+{
+    unsigned int most = 0u;
+    for (embed_u32 shift = 0u; shift < 32u; shift += 8u)
+    {
+        const unsigned int first = (one >> shift) & 0xffu;
+        const unsigned int second = (other >> shift) & 0xffu;
+        const unsigned int apart = (first > second) ? (first - second) : (second - first);
+        most = (apart > most) ? apart : most;
+    }
+    return most;
+}
+
+static void triangles_checked(void)
+{
+    static const embed_u32 s_corners[6] = {0u, 1u, 2u, 2u, 1u, 3u};
+    static const float s_uvs[8] = {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f};
+    static const embed_u32 s_side[2] = {4u, 2u};
+    static embed_u32 filled[TEST_WIDTH * TEST_HEIGHT];
+    const Raster source = {4u, 2u, (Color *)(void *)s_colors, EMBED_NULL, 0ULL, 0ULL, {0, 0, 0, 0}};
+    Raster target = {TEST_WIDTH, TEST_HEIGHT, filled, EMBED_NULL, 0ULL, 0ULL, {0, 0, 0, 0}};
+    unsigned int state = 77u;
+    unsigned int uncovered = 0u;
+    unsigned int farthest = 0u;
+    unsigned int seams = 0u;
+    unsigned int lamps = 0u;
+    int recorded = 1;
+    for (unsigned int turn = 0u; turn < 400u; turn += 1u)
+    {
+        float places[8];
+        for (unsigned int at = 0u; at < 8u; at += 1u)
+        {
+            // each place is a part of 1/16 of a pixel, which a float holds
+            places[at] = ((float)drawn(&state, ((at % 2u) == 0u) ? 2600u : 1400u) / 16.0f) - 16.0f;
+        }
+        const int linear = (turn % 2u) != 0u;
+        for (unsigned int at = 0u; at < (TEST_WIDTH * TEST_HEIGHT); at += 1u)
+        {
+            filled[at] = TEST_GROUND;
+        }
+        recorded = recorded && EMBED_CALL(compositor_mesh.triangles, CompositorTrianglesCfg, .target = &target,
+                                          .source = &source, .positions = places, .uvs = s_uvs, .triangles = s_corners,
+                                          .vertices = 4u, .count = 3u, .linear = linear, .premultiplied = 1);
+        begun();
+        recorded =
+            recorded && triangle_recorded(TEST_COLORS, s_side, places, s_uvs, s_corners,
+                                          linear ? COMPOSITOR_FILTER_LINEAR : COMPOSITOR_FILTER_NEAREST, TEST_WHITE);
+        (void)ended();
+        const CompositorLayer *const layer = &s_compositor.surface[0].layer[COMPOSITOR_CONTENT];
+        for (unsigned int at = 0u; at < (TEST_WIDTH * TEST_HEIGHT); at += 1u)
+        {
+            uncovered += ((filled[at] == TEST_GROUND) != (s_pixels[at] == TEST_GROUND)) ? 1u : 0u;
+            const unsigned int apart = linear ? apart_of(filled[at], s_pixels[at]) : 0u;
+            farthest = (apart > farthest) ? apart : farthest;
+            // a place of the surface is a small whole number
+            const embed_u32 texel =
+                (layer->shown_count == 0u)
+                    ? 0u
+                    : compositor_sprite_texel(&layer->shown[0], &s_compositor.image[TEST_COLORS],
+                                              (embed_i32)(at % TEST_WIDTH), (embed_i32)(at / TEST_WIDTH));
+            lamps += (((texel == 0u) ? TEST_GROUND : texel) != s_pixels[at]) ? 1u : 0u;
+        }
+        // A white quad at half alpha in two triangles. A pixel of a seam would have none of it or two of it. The last
+        // corner closes a parallelogram, and thus the two do not lie over each other
+        places[6] = (places[2] + places[4]) - places[0];
+        places[7] = (places[3] + places[5]) - places[1];
+        begun();
+        recorded = recorded && triangle_recorded(TEST_GRAY, s_side, places, s_uvs, s_corners, 0u, 0x80808080u) &&
+                   triangle_recorded(TEST_GRAY, s_side, places, s_uvs, &s_corners[3], 0u, 0x80808080u);
+        (void)ended();
+        embed_u32 once = 0u;
+        for (unsigned int at = 0u; at < (TEST_WIDTH * TEST_HEIGHT); at += 1u)
+        {
+            once = ((once == 0u) && (s_pixels[at] != TEST_GROUND)) ? s_pixels[at] : once;
+            seams += ((s_pixels[at] != TEST_GROUND) && (s_pixels[at] != once)) ? 1u : 0u;
+        }
+        for (unsigned int row = 0u; row < TEST_HEIGHT; row += 1u)
+        {
+            // the pixels of a parallelogram on a row are one run
+            unsigned int runs = 0u;
+            for (unsigned int column = 0u; column < TEST_WIDTH; column += 1u)
+            {
+                const int on = pixel(column, row) != TEST_GROUND;
+                runs += (on && ((column == 0u) || (pixel(column - 1u, row) == TEST_GROUND))) ? 1u : 0u;
+            }
+            seams += (runs > 1u) ? 1u : 0u;
+        }
+    }
+    cli_check(recorded, "each triangle is recorded");
+    cli_check(uncovered == 0u, "a triangle covers the pixels that the fill of a mesh covers");
+    cli_check(farthest <= 2u, "the colors of a triangle are near those of the fill of a mesh");
+    cli_check(lamps == 0u, "a lamp reads the texels that a triangle draws");
+    cli_check(seams == 0u, "two triangles that share a side cover each pixel once");
+    const float flat[6] = {1.0f, 1.0f, 9.0f, 9.0f, 5.0f, 5.0f};
+    const float far_off[6] = {0.0f, 0.0f, 3000000.0f, 0.0f, 0.0f, 9.0f};
+    begun();
+    cli_check(triangle_recorded(TEST_COLORS, s_side, flat, s_uvs, s_corners, 0u, TEST_WHITE) &&
+                  (s_compositor.surface[0].layer[COMPOSITOR_CONTENT].recorded_count == 0u),
+              "a triangle with no area draws nothing");
+    cli_check(!triangle_recorded(TEST_COLORS, s_side, far_off, s_uvs, s_corners, 0u, TEST_WHITE) &&
+                  !triangle_recorded(COMPOSITOR_IMAGES, s_side, far_off, s_uvs, s_corners, 0u, TEST_WHITE),
+              "a corner too far off and an image that is not there are refusals");
+    (void)ended();
+}
+
 static int image_named(embed_u32 handle, const embed_u32 *pixels, embed_u32 width, embed_u32 height)
 {
     return EMBED_CALL(compositor_compositor.image, CompositorImageCfg, .compositor = &s_compositor, .image = handle,
@@ -420,6 +558,7 @@ void test_compositor_sprite_checks(void)
     changes_checked();
     refusals_checked();
     rows_checked();
+    triangles_checked();
     const CompositorRoomCfg room = {&s_compositor, s_room, EMBED_SIZEOF(s_room), 2u, 4u, 4u};
     cli_check(compositor_lamp.roomed(&room), "the compositor takes the room of its lamps");
     lamps_checked();

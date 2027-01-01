@@ -307,7 +307,7 @@ typedef struct
 // `count` pixels of `source` through the tint and the mode of the call, blended over `deep`
 void compositor_deep_row(const CompositorDeepCfg *args);
 // What a blend leaves of the deep pixel `deep` below an opaque one. It is 1 in each channel that is not 0, as the
-// product is cut to a whole number
+// product drops its part below a whole number
 EMBED_INLINE embed_u64 compositor_deep_left(embed_u64 deep)
 {
     // the top bit of each 16 bits is 1 where they are not 0
@@ -323,6 +323,66 @@ void compositor_deep_row_rounded(const embed_u64 *deep, embed_u32 *pixels, embed
 
 typedef struct CompositorDrawCfg CompositorDrawCfg;
 typedef struct CompositorPartCfg CompositorPartCfg;
+
+// the steps of a pixel in a place of a corner, and the half of a pixel, where the middle of a pixel is
+#define COMPOSITOR_CORNER_STEPS 256LL
+#define COMPOSITOR_CORNER_HALF 128LL
+
+// a corner of a triangle in steps
+typedef struct
+{
+    embed_i64 x;
+    embed_i64 y;
+} CompositorCorner;
+
+// A side of a triangle along one row. It has its weight at the pixel in column 0, and the step of the weight from a
+// pixel to the next. Last comes the least weight of a pixel in the triangle
+typedef struct
+{
+    embed_i64 weight;
+    embed_i64 step;
+    embed_i64 least;
+} CompositorSide;
+
+// Twice the area of the triangle `from`, `to`, and the place `x`, `y`, in steps squared. It is above 0 where the place
+// lies to the side of the line where the triangle lies
+EMBED_INLINE embed_i64 compositor_side_weight(const CompositorCorner *from, const CompositorCorner *to, embed_i64 x,
+                                              embed_i64 y)
+{
+    return ((to->x - from->x) * (y - from->y)) - ((to->y - from->y) * (x - from->x));
+}
+
+// The side `from`, `to` along the row whose pixel in column 0 has its middle at `x`, `y`. Two triangles that share a
+// side go along it in opposite ways. Thus one of them alone takes a pixel on it, as the top-left rule of a GPU has it
+EMBED_INLINE CompositorSide compositor_side(const CompositorCorner *from, const CompositorCorner *to, embed_i64 x,
+                                            embed_i64 y)
+{
+    const embed_i64 down = to->y - from->y;
+    const int takes = (down > 0LL) || ((down == 0LL) && (to->x < from->x));
+    return (CompositorSide){.weight = compositor_side_weight(from, to, x, y),
+                            .step = -down * COMPOSITOR_CORNER_STEPS,
+                            // a pixel on a side that its triangle does not take needs a weight above 0
+                            .least = takes ? 0LL : 1LL};
+}
+
+// The columns `span[0]` to `span[1]` of a row less those outside of the side. A weight goes up or down by one step a
+// pixel. Thus one divide gives the first or the last column inside, and no pixel of the row needs a test
+EMBED_INLINE void compositor_side_cut(const CompositorSide *side, embed_i64 *span)
+{
+    const embed_i64 lack = side->least - side->weight;
+    if (side->step > 0LL)
+    {
+        const embed_i64 first = (lack <= 0LL) ? 0LL : ((lack + side->step - 1LL) / side->step);
+        span[0] = (first > span[0]) ? first : span[0];
+        return;
+    }
+    // a weight that does not go up is under its least value from here on, or on the whole row
+    const embed_i64 last = (lack > 0LL) ? -1LL : ((side->step == 0LL) ? span[1] : (lack / side->step));
+    span[1] = (last < span[1]) ? last : span[1];
+}
+
+// whether a command of the type `type_` takes its texels through a matrix
+#define COMPOSITOR_MATRIXED(type_) (((type_) == COMPOSITOR_SPRITE) || ((type_) == COMPOSITOR_TRIANGLE))
 
 // The place of a row of a draw: its pixels of bytes, or its deep pixels, EMBED_NULL for the other
 typedef struct

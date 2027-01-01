@@ -87,7 +87,7 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
   }
 #endif
   UnityBegin("utils/test/includes/graphics/compositor/test_compositor_sprite/test_compositor_sprite.c");
-  run_test(test_compositor_sprite_checks, "test_compositor_sprite_checks", 407);
+  run_test(test_compositor_sprite_checks, "test_compositor_sprite_checks", 545);
 
   return UNITY_END();
 }

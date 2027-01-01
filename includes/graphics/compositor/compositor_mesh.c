@@ -15,12 +15,12 @@
 // A mesh can lie over itself, and a clear texel of its color then shows the color under it. Thus a texel of its normal
 // map or of its mask goes over the target by the alpha of that color. A normal turns with its triangle first
 #include "base/arith/arith.h"
-#include "graphics/raster/raster_smooth.h"
 #include "compositor_internal.h"
+#include "graphics/raster/raster_smooth.h"
 
 // the steps of a pixel in a place of the fill, and the half of a pixel, where the center of a pixel is
-#define MESH_STEPS 256LL
-#define MESH_HALF 128LL
+#define MESH_STEPS COMPOSITOR_CORNER_STEPS
+#define MESH_HALF COMPOSITOR_CORNER_HALF
 // the furthest place of a vertex from the top left of the target, in pixels
 #define MESH_FURTHEST 65535.0f
 // the lanes of a spread pixel: blue at bit 0, red at 16, green at 32 and alpha at 48, a byte each
@@ -164,20 +164,6 @@ embed_u32 compositor_normal_turned(const CompositorNormalCfg *args)
     return mesh_turned(args->normal, args->turn);
 }
 
-// Twice the area of the triangle `from`, `to`, and the place `x`, `y`, in steps squared. It is above 0 where the place
-// lies to the side of the edge where a triangle of the fill lies
-EMBED_INLINE long long mesh_edge(const MeshVertex *from, const MeshVertex *to, long long x, long long y)
-{
-    return ((to->x - from->x) * (y - from->y)) - ((to->y - from->y) * (x - from->x));
-}
-
-// Whether a pixel on the edge `from`, `to` is in its triangle. Two triangles that share an edge go along it in
-// opposite ways. Thus one of them alone takes it
-EMBED_INLINE int mesh_edge_takes(const MeshVertex *from, const MeshVertex *to)
-{
-    return ((to->y - from->y) > 0LL) || (((to->y - from->y) == 0LL) && ((to->x - from->x) < 0LL));
-}
-
 // The vertex `index` of the call in steps of the fill. 0 where its place passes MESH_FURTHEST
 static int mesh_vertex_read(const CompositorTrianglesCfg *args, embed_u32 index, MeshVertex *vertex)
 {
@@ -214,45 +200,17 @@ EMBED_INLINE long long mesh_bounded(long long pixel, long long low, long long hi
     return (pixel < low) ? low : ((pixel > high) ? high : pixel);
 }
 
-// An edge of a triangle along one row. It has its weight at the pixel in column 0, and the step of the weight from a
-// pixel to the next. Last comes the least weight of a pixel in the triangle
-typedef struct
+// the place of a vertex as a corner of its triangle
+EMBED_INLINE CompositorCorner mesh_corner(const MeshVertex *vertex)
 {
-    long long weight;
-    long long step;
-    long long least;
-} MeshEdge;
-
-EMBED_INLINE MeshEdge mesh_edge_row(const MeshVertex *from, const MeshVertex *to, long long center_x,
-                                    long long center_y)
-{
-    return (MeshEdge){.weight = mesh_edge(from, to, center_x, center_y),
-                      .step = (from->y - to->y) * MESH_STEPS,
-                      // a pixel on an edge that its triangle does not take needs the edge above 0
-                      .least = mesh_edge_takes(from, to) ? 0LL : 1LL};
-}
-
-// The columns `span[0]` to `span[1]` of a row less those outside of the edge. A weight goes up or down by one step a
-// pixel. Thus one divide gives the first or the last column inside, and no pixel of the row needs a test
-EMBED_INLINE void mesh_edge_cut(const MeshEdge *edge, long long *span)
-{
-    const long long lack = edge->least - edge->weight;
-    if (edge->step > 0LL)
-    {
-        const long long first = (lack <= 0LL) ? 0LL : ((lack + edge->step - 1LL) / edge->step);
-        span[0] = (first > span[0]) ? first : span[0];
-        return;
-    }
-    // a weight that does not go up is under its least value from here on, or on the whole row
-    const long long last = (lack > 0LL) ? -1LL : ((edge->step == 0LL) ? span[1] : (lack / edge->step));
-    span[1] = (last < span[1]) ? last : span[1];
+    return (CompositorCorner){vertex->x, vertex->y};
 }
 
 // The pixels `span[0]` to `span[1]` of the row `row` of the triangle, whose edges are `edges`, each the edge across
 // from the vertex of the same place in `vertex`
 EMBED_INLINE void mesh_row_filled(const CompositorTrianglesCfg *args, const MeshVertex *const *vertex,
-                                  const MeshEdge *edges, const long long *span, float share, Color *row, int linear,
-                                  int premultiplied, embed_u32 texels, embed_u32 smoothing)
+                                  const CompositorSide *edges, const embed_i64 *span, float share, Color *row,
+                                  int linear, int premultiplied, embed_u32 texels, embed_u32 smoothing)
 {
     const Raster source = *args->source;
     long long weight_a = edges[0].weight + (edges[0].step * span[0]);
@@ -298,21 +256,24 @@ static void mesh_triangle_filled(const CompositorTrianglesCfg *args, const MeshV
     const long long top = mesh_bounded((mesh_lowest(a->y, b->y, c->y) / MESH_STEPS) - 1LL, 0LL, last_y);
     const long long bottom = mesh_bounded((mesh_highest(a->y, b->y, c->y) / MESH_STEPS) + 1LL, 0LL, last_y);
     const MeshVertex *const vertex[3] = {a, b, c};
+    const CompositorCorner corner[3] = {mesh_corner(a), mesh_corner(b), mesh_corner(c)};
     const float share = 1.0f / (float)area;
     for (long long y = top; y <= bottom; y += 1LL)
     {
         const long long center_y = (y * MESH_STEPS) + MESH_HALF;
-        const MeshEdge edges[3] = {mesh_edge_row(b, c, MESH_HALF, center_y), mesh_edge_row(c, a, MESH_HALF, center_y),
-                                   mesh_edge_row(a, b, MESH_HALF, center_y)};
+        const CompositorSide edges[3] = {compositor_side(&corner[1], &corner[2], MESH_HALF, center_y),
+                                         compositor_side(&corner[2], &corner[0], MESH_HALF, center_y),
+                                         compositor_side(&corner[0], &corner[1], MESH_HALF, center_y)};
         // the edges at the sample give the pixels, and those at the center give the colors
         const long long sample_x = MESH_HALF + args->sample[0];
         const long long sample_y = center_y + args->sample[1];
-        const MeshEdge held[3] = {mesh_edge_row(b, c, sample_x, sample_y), mesh_edge_row(c, a, sample_x, sample_y),
-                                  mesh_edge_row(a, b, sample_x, sample_y)};
-        long long span[2] = {left, right};
-        mesh_edge_cut(&held[0], span);
-        mesh_edge_cut(&held[1], span);
-        mesh_edge_cut(&held[2], span);
+        const CompositorSide held[3] = {compositor_side(&corner[1], &corner[2], sample_x, sample_y),
+                                        compositor_side(&corner[2], &corner[0], sample_x, sample_y),
+                                        compositor_side(&corner[0], &corner[1], sample_x, sample_y)};
+        embed_i64 span[2] = {left, right};
+        compositor_side_cut(&held[0], span);
+        compositor_side_cut(&held[1], span);
+        compositor_side_cut(&held[2], span);
         Color *const row = target->pixels + ((embed_word)y * target->width);
         if ((args->texels == COMPOSITOR_TEXELS_COLOR) && (args->smoothing != 0u))
         {
@@ -382,7 +343,9 @@ int compositor_triangles(const CompositorTrianglesCfg *args)
         (void)mesh_vertex_read(args, args->triangles[at], &a);
         (void)mesh_vertex_read(args, args->triangles[at + 1u], &b);
         (void)mesh_vertex_read(args, args->triangles[at + 2u], &c);
-        long long area = mesh_edge(&a, &b, c.x, c.y);
+        const CompositorCorner first = mesh_corner(&a);
+        const CompositorCorner second = mesh_corner(&b);
+        long long area = compositor_side_weight(&first, &second, c.x, c.y);
         area = ((args->culled != 0) && mesh_faces_away(&a, &b, &c, area)) ? 0LL : area;
         if (area < 0LL)
         {

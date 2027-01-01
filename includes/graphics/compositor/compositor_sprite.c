@@ -9,7 +9,10 @@
 // an add.
 //
 // The draw goes a row at a time. Along a row, each place in the image only grows or only falls. Thus the pixels inside
-// the reach are one run, and two searches by halves find its ends. Inside the run no pixel tests the reach
+// the reach are one run, and two searches by halves find its ends. Inside the run no pixel tests the reach.
+//
+// A triangle of a mesh is a sprite whose matrix comes from its three corners. Its three sides cut the run of a row in
+// place of the reach, by whole numbers. A texel past the rectangle is the texel at its edge
 #include "base/arith/arith.h"
 #include "compositor_internal.h"
 
@@ -105,6 +108,144 @@ int compositor_sprite(const CompositorSpriteCfg *args)
         .source_width = (embed_u16)args->width,
         .source_height = (embed_u16)args->height};
     return compositor_record(args->compositor, args->surface, args->layer, &command);
+}
+
+// The most pixels of a corner from the first pixel of a surface. Two ways of it in steps multiply inside 64 bits
+#define TRIANGLE_FURTHEST 2097152.0
+
+// the place `place` in pixels as steps of a corner, rounded to the nearest
+static embed_i64 triangle_steps(double place)
+{
+    return (embed_i64)arith_floor((place * (double)COMPOSITOR_CORNER_STEPS) + 0.5);
+}
+
+// the whole pixel at or below the place `steps`, kept from the pixel before the surface to SPRITE_REACH
+static embed_i32 triangle_pixel(embed_i64 steps)
+{
+    // a shift of a number below 0 goes toward the lower one
+    const embed_i64 pixel = steps >> 8u;
+    const embed_i64 most = (embed_i64)SPRITE_REACH;
+    // the kept pixel fits an int
+    return (embed_i32)((pixel < -1) ? -1 : ((pixel > most) ? most : pixel));
+}
+
+int compositor_triangle(const CompositorTriangleCfg *args)
+{
+    if ((args->image >= COMPOSITOR_IMAGES) || (args->compositor->image[args->image].pixels == EMBED_NULL) ||
+        (args->mode >= COMPOSITOR_MODES) || (args->filter > COMPOSITOR_FILTER_LINEAR) || (args->source_x > 0xffffu) ||
+        (args->source_y > 0xffffu) || (args->width == 0u) || (args->width > 0xffffu) || (args->height == 0u) ||
+        (args->height > 0xffffu) || !compositor_shadow_valid(args->shadow, args->cutoff, args->caster_layers))
+    {
+        return 0;
+    }
+    const CompositorImage *const image = &args->compositor->image[args->image];
+    if (((args->source_x + args->width) > image->width) || ((args->source_y + args->height) > image->height) ||
+        !sprite_companion(args->compositor, image, args->lit, args->normals) ||
+        !sprite_companion(args->compositor, image, args->masked, args->mask))
+    {
+        return 0;
+    }
+    CompositorCorner corner[3];
+    for (unsigned int at = 0u; at < 3u; at += 1u)
+    {
+        const double *const place = args->corners[at];
+        // a number that is not a number fails each compare
+        if (!((arith_abs(place[0]) <= TRIANGLE_FURTHEST) && (arith_abs(place[1]) <= TRIANGLE_FURTHEST)))
+        {
+            return 0;
+        }
+        corner[at] = (CompositorCorner){triangle_steps(place[0]), triangle_steps(place[1])};
+    }
+    const embed_i64 area = compositor_side_weight(&corner[0], &corner[1], corner[2].x, corner[2].y);
+    if (area == 0)
+    {
+        return 1;
+    }
+    // the corners go round the one way that the sides take
+    const unsigned int order[3] = {0u, (area > 0) ? 1u : 2u, (area > 0) ? 2u : 1u};
+    embed_i64 low[2] = {corner[0].x, corner[0].y};
+    embed_i64 high[2] = {corner[0].x, corner[0].y};
+    for (unsigned int at = 1u; at < 3u; at += 1u)
+    {
+        low[0] = (corner[at].x < low[0]) ? corner[at].x : low[0];
+        low[1] = (corner[at].y < low[1]) ? corner[at].y : low[1];
+        high[0] = (corner[at].x > high[0]) ? corner[at].x : high[0];
+        high[1] = (corner[at].y > high[1]) ? corner[at].y : high[1];
+    }
+    const embed_i32 left = triangle_pixel(low[0]);
+    const embed_i32 top = triangle_pixel(low[1]);
+    // the box has each pixel that a side can touch, and a box of none records nothing
+    const embed_i32 across = (triangle_pixel(high[0]) - left) + 1;
+    const embed_i32 down = (triangle_pixel(high[1]) - top) + 1;
+    // The ways of two sides on the surface and on the image give the way back from a pixel to its texel
+    const double steps = (double)COMPOSITOR_CORNER_STEPS;
+    const double side[4] = {(double)(corner[1].x - corner[0].x) / steps, (double)(corner[2].x - corner[0].x) / steps,
+                            (double)(corner[1].y - corner[0].y) / steps, (double)(corner[2].y - corner[0].y) / steps};
+    const double texel[4] = {args->texels[1][0] - args->texels[0][0], args->texels[2][0] - args->texels[0][0],
+                             args->texels[1][1] - args->texels[0][1], args->texels[2][1] - args->texels[0][1]};
+    const double turn = (side[0] * side[3]) - (side[1] * side[2]);
+    const double inverse[4] = {
+        ((texel[0] * side[3]) - (texel[1] * side[2])) / turn, ((texel[1] * side[0]) - (texel[0] * side[1])) / turn,
+        ((texel[2] * side[3]) - (texel[3] * side[2])) / turn, ((texel[3] * side[0]) - (texel[2] * side[1])) / turn};
+    const double way_x = (double)left - ((double)corner[0].x / steps);
+    const double way_y = (double)top - ((double)corner[0].y / steps);
+    // the fields narrow as those of a sprite do
+    CompositorCommand command = {
+        .type = COMPOSITOR_TRIANGLE,
+        .color = args->light,
+        .x = COMPOSITOR_FIXED(left),
+        .y = COMPOSITOR_FIXED(top),
+        .width = COMPOSITOR_FIXED(across),
+        .height = COMPOSITOR_FIXED(down),
+        .image = args->image,
+        .count = args->filter,
+        .dark = args->dark & 0x00ffffffu,
+        .source_x = (embed_u16)args->source_x,
+        .source_y = (embed_u16)args->source_y,
+        .mode = (embed_u8)args->mode,
+        .normals = args->lit ? (embed_u16)(args->normals + 1u) : 0u,
+        .mask = args->masked ? (args->mask + 1u) : 0u,
+        .rendering = args->rendering,
+        .shadow = (embed_u8)args->shadow,
+        .unlit = (embed_u8)(args->unlit != 0),
+        .cutoff = (embed_u8)args->cutoff,
+        .caster_layers = (embed_u8)args->caster_layers,
+        .inverse = {(float)inverse[0], (float)inverse[1], (float)inverse[2], (float)inverse[3]},
+        .from_x = (float)(args->texels[0][0] + (inverse[0] * way_x) + (inverse[1] * way_y)),
+        .from_y = (float)(args->texels[0][1] + (inverse[2] * way_x) + (inverse[3] * way_y)),
+        .reach_x = (float)args->width,
+        .reach_y = (float)args->height,
+        .source_width = (embed_u16)args->width,
+        .source_height = (embed_u16)args->height};
+    for (unsigned int at = 0u; at < 3u; at += 1u)
+    {
+        // a corner lies inside TRIANGLE_FURTHEST pixels, and its way from the box fits an int in steps
+        command.corner[2u * at] = (embed_i32)(corner[order[at]].x - ((embed_i64)left * COMPOSITOR_CORNER_STEPS));
+        command.corner[(2u * at) + 1u] = (embed_i32)(corner[order[at]].y - ((embed_i64)top * COMPOSITOR_CORNER_STEPS));
+    }
+    return compositor_record(args->compositor, args->surface, args->layer, &command);
+}
+
+// The run from `*left` to before `*past` of the row `row` cut to the pixels of the triangle `command`
+static void triangle_run_cut(const CompositorCommand *command, embed_i32 row, embed_i32 *left, embed_i32 *past)
+{
+    const embed_i32 first = COMPOSITOR_PIXEL(command->x);
+    const embed_i64 middle =
+        ((embed_i64)(row - COMPOSITOR_PIXEL(command->y)) * COMPOSITOR_CORNER_STEPS) + COMPOSITOR_CORNER_HALF;
+    embed_i64 span[2] = {(embed_i64)*left - first, (embed_i64)*past - first - 1};
+    for (unsigned int at = 0u; at < 3u; at += 1u)
+    {
+        const embed_i32 *const one = &command->corner[2u * at];
+        const embed_i32 *const other = &command->corner[2u * ((at == 2u) ? 0u : (at + 1u))];
+        const CompositorSide side =
+            compositor_side(&(CompositorCorner){one[0], one[1]}, &(CompositorCorner){other[0], other[1]},
+                            COMPOSITOR_CORNER_HALF, middle);
+        compositor_side_cut(&side, span);
+    }
+    const int some = span[1] >= span[0];
+    // a run that is not empty lies inside the run of the call
+    *left = some ? (embed_i32)(first + span[0]) : *past;
+    *past = some ? (embed_i32)(first + span[1] + 1) : *past;
 }
 
 // the place `place` inside a side of `side` texels that repeats. The divide runs only for a place past the side
@@ -216,7 +357,15 @@ embed_u32 compositor_sprite_texel(const CompositorCommand *command, const Compos
     const SpriteRow line = sprite_row(command, row);
     float across = 0.0f;
     float down = 0.0f;
-    if (!sprite_inside(&line, column, &across, &down))
+    int inside = sprite_inside(&line, column, &across, &down);
+    if (command->type == COMPOSITOR_TRIANGLE)
+    {
+        embed_i32 left = column;
+        embed_i32 past = column + 1;
+        triangle_run_cut(command, row, &left, &past);
+        inside = left < past;
+    }
+    if (!inside)
     {
         return 0u;
     }
@@ -281,6 +430,42 @@ EMBED_INLINE embed_u32 sprite_kept(embed_i32 place, embed_i32 last)
     return (embed_u32)((place < 0) ? 0 : ((place > last) ? last : place));
 }
 
+#if COMPOSITOR_VECTOR
+// two texels next to each other as eight lanes of 16 bits, and the four channels of a pixel as lanes of 32 bits
+typedef unsigned short SpritePair EMBED_VECTOR(16);
+typedef short SpriteWays EMBED_VECTOR(16);
+typedef embed_i32 SpriteSums EMBED_VECTOR(16);
+
+// The two texels `near` and `next` as lanes
+EMBED_INLINE SpritePair sprite_paired(embed_u32 near, embed_u32 next)
+{
+    const embed_u64 both = (embed_u64)near | ((embed_u64)next << 32u);
+    CompositorPair bytes;
+    __builtin_memcpy(&bytes, &both, EMBED_SIZEOF(bytes));
+    return __builtin_convertvector(bytes, SpritePair);
+}
+
+// Four texels mixed, as sprite_mixed mixes them. The mix down comes first and is a whole number of 65280 at most. The
+// mix across then takes each lane less 32768, as a lane with a sign, and the sum takes that back. The shares of a way
+// sum to 256, and thus the two steps give the sum of the four products
+EMBED_INLINE embed_u32 sprite_mixed_lanes(SpritePair above, SpritePair below, embed_u32 across, embed_u32 down)
+{
+    // a share is 256 at most
+    const SpritePair mixed = (above * (unsigned short)(256u - down)) + (below * (unsigned short)down);
+    const SpriteWays ways = (SpriteWays)(mixed ^ (unsigned short)0x8000u);
+    const SpriteSums near = __builtin_convertvector(__builtin_shufflevector(ways, ways, 0, 1, 2, 3), SpriteSums);
+    const SpriteSums next = __builtin_convertvector(__builtin_shufflevector(ways, ways, 4, 5, 6, 7), SpriteSums);
+    const SpriteSums sums = (near * (embed_i32)(256u - across)) + (next * (embed_i32)across);
+    // 32768 times 256 for the sign, and a half of 65536 for the round
+    const SpriteSums whole = (sums + (embed_i32)(8388608 + 32768)) >> 16u;
+    typedef unsigned char SpriteBytes EMBED_VECTOR(4);
+    const SpriteBytes bytes = __builtin_convertvector(whole, SpriteBytes);
+    embed_u32 pixel = 0u;
+    __builtin_memcpy(&pixel, &bytes, EMBED_SIZEOF(pixel));
+    return pixel;
+}
+#endif
+
 // The `count` texels of the run at `left` of the row `line` into `texels`, with the linear filter, where the reach
 // does not pass the rectangle. The places and the shares come first, a loop that the compiler puts in lanes
 static void sprite_run_linear(const SpriteRow *line, const CompositorImage *image, embed_i32 left, embed_u32 count,
@@ -309,8 +494,38 @@ static void sprite_run_linear(const SpriteRow *line, const CompositorImage *imag
         const embed_u32 *const below = &first[(embed_u64)sprite_kept(rows[at] + 1, last_y) * image->width];
         const embed_u32 near = sprite_kept(columns[at], last_x);
         const embed_u32 next = sprite_kept(columns[at] + 1, last_x);
+#if COMPOSITOR_VECTOR
+        texels[at] = sprite_mixed_lanes(sprite_paired(above[near], above[next]),
+                                        sprite_paired(below[near], below[next]), shares_x[at], shares_y[at]);
+#else
         const embed_u32 texel[4] = {above[near], above[next], below[near], below[next]};
         texels[at] = sprite_mixed(texel, shares_x[at], shares_y[at]);
+#endif
+    }
+}
+
+// The `count` texels of the run at `left` of the row `line` into `texels`, with the nearest filter. A place past the
+// rectangle takes the texel at its edge. The places come first, a loop that the compiler puts in lanes
+static void sprite_run_edged(const SpriteRow *line, const CompositorImage *image, embed_i32 left, embed_u32 count,
+                             embed_u32 *texels)
+{
+    const CompositorCommand *const command = line->command;
+    embed_i32 columns[COMPOSITOR_TILE];
+    embed_i32 rows[COMPOSITOR_TILE];
+    for (embed_u32 at = 0u; at < count; at += 1u)
+    {
+        // a place is a few texels past the rectangle at most, and it fits an int
+        const embed_i32 column = left + (embed_i32)at;
+        columns[at] = (embed_i32)sprite_along(command, column, command->from_x, command->inverse[0], line->below_x);
+        rows[at] = (embed_i32)sprite_along(command, column, command->from_y, command->inverse[2], line->below_y);
+    }
+    const embed_i32 last_x = (embed_i32)command->source_width - 1;
+    const embed_i32 last_y = (embed_i32)command->source_height - 1;
+    const embed_u32 *const first = &image->pixels[((embed_u64)command->source_y * image->width) + command->source_x];
+    for (embed_u32 at = 0u; at < count; at += 1u)
+    {
+        texels[at] =
+            first[((embed_u64)sprite_kept(rows[at], last_y) * image->width) + sprite_kept(columns[at], last_x)];
     }
 }
 
@@ -326,22 +541,34 @@ void compositor_sprite_draw(const CompositorDrawCfg *args)
     const int repeats =
         (command->reach_x > (float)command->source_width) || (command->reach_y > (float)command->source_height);
     const int nearest = command->count == COMPOSITOR_FILTER_NEAREST;
+    const int triangle = command->type == COMPOSITOR_TRIANGLE;
     for (embed_i32 row = args->top; row <= args->bottom; row += 1)
     {
         const SpriteRow line = sprite_row(command, row);
         embed_i32 left = args->left;
         embed_i32 past = args->right + 1;
-        sprite_run_cut(command, (const float[3]){command->from_x, command->inverse[0], line.below_x}, command->reach_x,
-                       &left, &past);
-        sprite_run_cut(command, (const float[3]){command->from_y, command->inverse[2], line.below_y}, command->reach_y,
-                       &left, &past);
+        if (triangle)
+        {
+            triangle_run_cut(command, row, &left, &past);
+        }
+        else
+        {
+            sprite_run_cut(command, (const float[3]){command->from_x, command->inverse[0], line.below_x},
+                           command->reach_x, &left, &past);
+            sprite_run_cut(command, (const float[3]){command->from_y, command->inverse[2], line.below_y},
+                           command->reach_y, &left, &past);
+        }
         if (left >= past)
         {
             continue;
         }
         // the run lies inside the tile: its count is a tile's side at most, and no place here is negative
         const embed_u32 count = (embed_u32)(past - left);
-        if (!repeats && nearest)
+        if (triangle && nearest)
+        {
+            sprite_run_edged(&line, image, left, count, texels);
+        }
+        if (!triangle && !repeats && nearest)
         {
             sprite_run_plain(&line, image, left, count, texels);
         }
