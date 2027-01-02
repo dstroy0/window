@@ -42,13 +42,14 @@ typedef struct
 
 // Whether the window's own pointer is on. A test moves it through the interface's pointer command, and the window does
 // not read the system's leaves while it is on. Then the hands. Then the glide of each pointer, one step a frame, the
-// window's own at 0. Last, the inputs that the pointers drive, in their order. The view's thread takes them as the
-// system's
+// window's own at 0, and the modifier keys of its last command. Last, the inputs that the pointers drive, in their
+// order. The view's thread takes them as the system's
 typedef struct
 {
     int own;
     WindowHand hands[WINDOW_HANDS];
     WindowGlide glide[WINDOW_HANDS + 1u];
+    unsigned int mods[WINDOW_HANDS + 1u];
     Input driven[WINDOW_DRIVEN];
     unsigned int driven_count;
 } WindowHands;

@@ -102,6 +102,21 @@ void test_the_words_of_no_pointer_are_refused(void)
     TEST_ASSERT_EQUAL_INT(2147483647, number);
 }
 
+void test_a_command_holds_its_modifier_keys(void)
+{
+    TEST_ASSERT_TRUE(driven(WORDS("press", "--with", "Shift", "--with", "Ctrl")));
+    TEST_ASSERT_TRUE(driven(WORDS("5", "6", "--with", "Alt")));
+    TEST_ASSERT_TRUE(driven(WORDS("release")));
+    const Input *const inputs = window_hands.state()->driven;
+    assert_input(0u, INPUT_DOWN, 10, 20, 0u);
+    assert_input(1u, INPUT_MOVED, 5, 6, 0u);
+    assert_input(2u, INPUT_UP, 5, 6, 0u);
+    TEST_ASSERT_EQUAL_UINT(MOD_SHIFT | MOD_CONTROL, inputs[0].mods);
+    TEST_ASSERT_EQUAL_UINT(MOD_ALT, inputs[1].mods);
+    TEST_ASSERT_EQUAL_UINT(0u, inputs[2].mods);
+    TEST_ASSERT_FALSE(driven(WORDS("press", "--with", "Hyper")));
+}
+
 void test_a_hand_that_goes_off_is_free(void)
 {
     TEST_ASSERT_TRUE(driven(WORDS("--as", "robot", "5", "6")));

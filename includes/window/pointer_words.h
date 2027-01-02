@@ -22,8 +22,11 @@
 
 // What the words of the `pointer` command ask. `hand` is the name of the hand, or EMBED_NULL for the pointer of the
 // window. A MOVE has one place and a DRAG has `places` of them. A TO has the type and the name of its control, and a
-// speed in pixels a second. `rows` is the notches of the wheel, less than 0 toward the top. The texts stay until the
-// command returns
+// speed in pixels a second. `rows` is the notches of the wheel, less than 0 toward the top.
+//
+// `mods` are the MOD_* of the
+// modifier keys that the command holds, each from a `--with` and its name at the end. The texts stay until the command
+// returns
 typedef struct
 {
     unsigned int verb;
@@ -32,6 +35,7 @@ typedef struct
     char name[PATH_MAX_LEN];
     unsigned int speed;
     unsigned int button;
+    unsigned int mods;
     int rows;
     unsigned int places;
     int x[WINDOW_DRIVEN];

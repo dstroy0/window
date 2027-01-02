@@ -31,6 +31,7 @@ void window_hands_begin(void)
     for (unsigned int at = 0u; at <= WINDOW_HANDS; at += 1u)
     {
         s_hands.glide[at].active = 0;
+        s_hands.mods[at] = 0u;
     }
 }
 
@@ -108,6 +109,7 @@ static int window_hands_put(const WindowHandsCtx *args)
     }
     s_hands.driven[s_hands.driven_count] = *args->input;
     s_hands.driven[s_hands.driven_count].hand = args->hand;
+    s_hands.driven[s_hands.driven_count].mods = s_hands.mods[args->hand];
     s_hands.driven_count += 1u;
     return 1;
 }
@@ -116,6 +118,7 @@ int window_hands_drive(const WindowHandsCfg *args)
 {
     const PointerDrive *const pointed = args->pointed;
     const unsigned int hand = args->hand;
+    s_hands.mods[hand] = pointed->mods;
     // the pointer is where the last input on the queue puts it, as the view's thread has not taken it yet
     const Input *last = EMBED_NULL;
     for (unsigned int at = s_hands.driven_count; (at > 0u) && (last == EMBED_NULL); at -= 1u)

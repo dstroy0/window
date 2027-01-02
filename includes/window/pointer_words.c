@@ -99,6 +99,33 @@ static int pointer_wheel(PointerDrive *pointer, const char *const *words, unsign
     return 1;
 }
 
+// The modifier keys at the end of the `count` `words`, a `--with` and a name each, into the command. The count of the
+// words before them, or 0 where a name is no such key
+static unsigned int pointer_held(PointerDrive *pointer, const char *const *words, unsigned int count)
+{
+    static const struct
+    {
+        const char *word;
+        unsigned int mod;
+    } s_mods[3] = {{"Alt", MOD_ALT}, {"Ctrl", MOD_CONTROL}, {"Shift", MOD_SHIFT}};
+    unsigned int left = count;
+    while ((left > 2u) && word_is(words[left - 2u], "--with"))
+    {
+        unsigned int mod = 0u;
+        for (unsigned int at = 0u; at < 3u; at += 1u)
+        {
+            mod |= word_is(words[left - 1u], s_mods[at].word) ? s_mods[at].mod : 0u;
+        }
+        if (mod == 0u)
+        {
+            return 0u;
+        }
+        pointer->mods |= mod;
+        left -= 2u;
+    }
+    return left;
+}
+
 // The words of the `pointer` command read. `--as` and a name first give the hand. The rest is a verb with its words, or
 // a place
 int pointer_words_read(const PointerWordsCfg *args)
@@ -115,6 +142,7 @@ int pointer_words_read(const PointerWordsCfg *args)
     const char *const *words = args->words + (handed ? 2u : 0u);
     unsigned int count = args->count - (handed ? 2u : 0u);
     *pointer = (PointerDrive){.verb = POINTER_DRIVE_MOVE, .hand = handed ? args->words[1] : EMBED_NULL};
+    count = pointer_held(pointer, words, count);
     if (count == 0u)
     {
         return 0;

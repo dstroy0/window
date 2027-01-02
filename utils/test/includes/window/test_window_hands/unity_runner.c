@@ -13,6 +13,7 @@ extern void test_a_click_goes_down_and_up_where_the_pointer_is(void);
 extern void test_a_drag_goes_through_each_place(void);
 extern void test_a_glide_ends_at_its_control(void);
 extern void test_the_words_of_no_pointer_are_refused(void);
+extern void test_a_command_holds_its_modifier_keys(void);
 extern void test_a_hand_that_goes_off_is_free(void);
 
 
@@ -91,6 +92,8 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
       UNITY_PRINT_EOL();
       UnityPrint("  test_the_words_of_no_pointer_are_refused");
       UNITY_PRINT_EOL();
+      UnityPrint("  test_a_command_holds_its_modifier_keys");
+      UNITY_PRINT_EOL();
       UnityPrint("  test_a_hand_that_goes_off_is_free");
       UNITY_PRINT_EOL();
       return 0;
@@ -103,7 +106,8 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
   run_test(test_a_drag_goes_through_each_place, "test_a_drag_goes_through_each_place", 65);
   run_test(test_a_glide_ends_at_its_control, "test_a_glide_ends_at_its_control", 75);
   run_test(test_the_words_of_no_pointer_are_refused, "test_the_words_of_no_pointer_are_refused", 90);
-  run_test(test_a_hand_that_goes_off_is_free, "test_a_hand_that_goes_off_is_free", 105);
+  run_test(test_a_command_holds_its_modifier_keys, "test_a_command_holds_its_modifier_keys", 105);
+  run_test(test_a_hand_that_goes_off_is_free, "test_a_hand_that_goes_off_is_free", 120);
 
   return UNITY_END();
 }
