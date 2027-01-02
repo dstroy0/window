@@ -8,7 +8,6 @@
 #include "glyphs.h"
 
 #include "../graphics/compositor/contrast.h"
-#include "base/arith/arith.h"
 #include "block.h"
 #include "cellularum_laboro/cellularum_laboro.h"
 #include "memoria_operor/memoria_operor.h"
@@ -615,8 +614,8 @@ EMBED_INLINE int glyphs_rasterize(const GlyphsCtx *args)
 {
     RasterMask *mask_bits = args->mask_bits;
     FontMask measured;
-    EMBED_CALL(font_contours.rasterize, FontContoursCfg, .contours = s_glyphs.contours,
-               .reach = (float)args->reach / 65536.0f, .mask_bits = &measured, .cover = EMBED_NULL, .capacity = 0ULL);
+    EMBED_CALL(font_contours.rasterize, FontContoursCfg, .contours = s_glyphs.contours, .reach = (embed_i32)args->reach,
+               .mask_bits = &measured, .cover = EMBED_NULL, .capacity = 0ULL);
     mask_bits->width = 0u;
     mask_bits->height = 0u;
     mask_bits->left = 0;
@@ -627,34 +626,30 @@ EMBED_INLINE int glyphs_rasterize(const GlyphsCtx *args)
         return 1;
     }
     const unsigned long long capacity = (measured.width * measured.height) + 4ULL;
-    // the coverage floats and the edges' scratch lie in the glyphs' work part of the block, one glyph's at a time
+    // the scratch of the edges lies in the glyphs' work part of the block, one glyph's at a time
     const unsigned long long scratch_bytes =
         EMBED_CALL(font_contours.bytes, FontContoursCfg, .contours = s_glyphs.contours);
-    float *const floats = (float *)(void *)EMBED_CALL(block_part.span, BlockPartCfg, .part = BLOCK_GLYPH_WORK,
-                                                      .bytes = (capacity * EMBED_SIZEOF(*floats)) + scratch_bytes);
+    unsigned char *const scratch =
+        EMBED_CALL(block_part.span, BlockPartCfg, .part = BLOCK_GLYPH_WORK, .bytes = scratch_bytes);
     // the cover comes from the masks ring. Where the ring has no room for it, the call first empties the ring, as it
     // empties the cache of its entries
     unsigned char *cover = EMBED_CALL(block_part.take, BlockPartCfg, .part = BLOCK_GLYPH_MASKS,
-                                      .cursor = &s_glyphs.masks_used, .bytes = measured.width * measured.height);
+                                      .cursor = &s_glyphs.masks_used, .bytes = capacity);
     if (cover == EMBED_NULL)
     {
         EMBED_CALL(glyphs_clear, GlyphsCtx);
         cover = EMBED_CALL(block_part.take, BlockPartCfg, .part = BLOCK_GLYPH_MASKS, .cursor = &s_glyphs.masks_used,
-                           .bytes = measured.width * measured.height);
+                           .bytes = capacity);
     }
-    if ((floats == EMBED_NULL) || (cover == EMBED_NULL))
+    if ((scratch == EMBED_NULL) || (cover == EMBED_NULL))
     {
         return 0;
     }
     FontMask drawn;
-    EMBED_CALL(font_contours.rasterize, FontContoursCfg, .contours = s_glyphs.contours,
-               .reach = (float)args->reach / 65536.0f, .mask_bits = &drawn, .cover = floats, .capacity = capacity,
-               .scratch = floats + capacity, .scratch_bytes = scratch_bytes);
-    for (unsigned long long at = 0ULL; at < (drawn.width * drawn.height); at += 1ULL)
-    {
-        // a coverage from 0 to 1 by 255, rounded, is a byte
-        cover[at] = (unsigned char)((floats[at] * 255.0f) + 0.5f);
-    }
+    // the reach of a stem is under a pixel, which fits an int
+    EMBED_CALL(font_contours.rasterize, FontContoursCfg, .contours = s_glyphs.contours, .reach = (embed_i32)args->reach,
+               .mask_bits = &drawn, .cover = cover, .capacity = capacity, .scratch = scratch,
+               .scratch_bytes = scratch_bytes);
     // a glyph's sides are far inside what an unsigned int represents
     mask_bits->width = (unsigned int)drawn.width;
     mask_bits->height = (unsigned int)drawn.height;
@@ -756,21 +751,19 @@ EMBED_INLINE int glyphs_pen_baseline(const GlyphsCtx *args)
     return (int)glyphs_floor((2 * (embed_i64)program->baseline * (embed_i64)args->size) + em, 2 * em);
 }
 
-// The glyph of `character` in the pen face `face` at `size` pixels, drawn whole by a frame of its program. The draw's
-// room and the cover lie in the work part of the glyphs. The mask goes into `mask_bits` with its cover there, and the
+// The glyph of `character` in the pen face `face` at `size` pixels, drawn whole by a frame of its program. The
+// cover lies in the work part of the glyphs. The mask goes into `mask_bits` with its cover there, and the
 // advance into `advance`: the glyph's width in columns. The result is 1, or 0 where the program cannot draw it at this
 // size or the work part has no room
 EMBED_INLINE int glyphs_pen_drawn(const GlyphsCtx *args)
 {
     const Glyphs *const glyphs = &s_glyphs;
     const FontProgram *const program = glyphs->pen[args->face - FACE_PEN];
-    const FontBakeCfg sized = {.program = program, .pixels = args->size};
-    const unsigned long long room_bytes = font_bake_table.frame_bytes(&sized);
     const unsigned int column = FONT_PROGRAM_COLUMN(args->size);
-    // the room first, then the cover of a cell two columns wide
-    unsigned char *const room = EMBED_CALL(block_part.span, BlockPartCfg, .part = BLOCK_GLYPH_WORK,
-                                           .bytes = room_bytes + ((unsigned long long)args->size * 2ULL * column));
-    if ((room_bytes == 0ULL) || (room == EMBED_NULL))
+    // the cover of a cell two columns wide
+    unsigned char *const cover = EMBED_CALL(block_part.span, BlockPartCfg, .part = BLOCK_GLYPH_WORK,
+                                            .bytes = (unsigned long long)args->size * 2ULL * column);
+    if (cover == EMBED_NULL)
     {
         return 0;
     }
@@ -778,7 +771,7 @@ EMBED_INLINE int glyphs_pen_drawn(const GlyphsCtx *args)
     const unsigned int answer =
         EMBED_CALL(font_bake_table.frame, FontBakeCfg, .program = program, .pixels = args->size, .tag = glyphs->pen_tag,
                    .pen = glyphs->pen_width, .code = args->character, .stroke = FONT_PROGRAM_STROKES, .share = 0u,
-                   .glyph_out = &record, .cover_out = room + room_bytes, .room = room, .room_bytes = room_bytes);
+                   .glyph_out = &record, .cover_out = cover);
     if (answer != FONT_READ)
     {
         return 0;
@@ -787,7 +780,7 @@ EMBED_INLINE int glyphs_pen_drawn(const GlyphsCtx *args)
     args->mask_bits->height = args->size;
     args->mask_bits->left = 0;
     args->mask_bits->top = EMBED_CALL(glyphs_pen_baseline, GlyphsCtx, .face = args->face, .size = args->size);
-    args->mask_bits->cover = room + room_bytes;
+    args->mask_bits->cover = cover;
     *args->advance = (GlyphAdvance){(embed_u64)record.width * column, 1u};
     return 1;
 }
@@ -842,9 +835,10 @@ static void glyphs_outlined(const Font *font, unsigned int glyph, unsigned int s
     contours->points = 0u;
     contours->contours = 0u;
     contours->matrices = 0u;
-    const float scale = ((float)size_64ths / 64.0f) / font->units;
-    const float matrix[6] = {scale, 0.0f, 0.0f, scale, (float)phase * 0.25f, 0.0f};
-    EMBED_CALL(font_glyph_matrix.outline, FontGlyphMatrixCfg, .font = font, .glyph = glyph, .matrix = matrix,
+    // the em of a font has 16 bits, and a size has far fewer than 32
+    const embed_i64 over = 64LL * (embed_i64)font->units;
+    const FontMatrix matrix = {.a = size_64ths, .d = size_64ths, .e = ((embed_i64)phase * over) / 4LL, .over = over};
+    EMBED_CALL(font_glyph_matrix.outline, FontGlyphMatrixCfg, .font = font, .glyph = glyph, .matrix = &matrix,
                .depth = 0u, .out = contours);
 }
 
@@ -931,7 +925,7 @@ embed_u32 glyph_bake(const GlyphsBakeCfg *args)
     glyphs_outlined(font, glyph, args->size * 64u, phase);
     const unsigned int reach = EMBED_CALL(glyphs_darkening, GlyphsCtx, .size = args->size);
     FontMask measured;
-    EMBED_CALL(font_contours.rasterize, FontContoursCfg, .contours = glyphs->contours, .reach = (float)reach / 65536.0f,
+    EMBED_CALL(font_contours.rasterize, FontContoursCfg, .contours = glyphs->contours, .reach = (embed_i32)reach,
                .mask_bits = &measured, .cover = EMBED_NULL, .capacity = 0ULL);
     // the nearest 16.16 to the advance, which is a few hundred pixels at the most
     const embed_i32 fixed_advance =
@@ -943,29 +937,21 @@ embed_u32 glyph_bake(const GlyphsBakeCfg *args)
                           .coverage = EMBED_NULL, .width = 0u, .height = 0u, .left = 0, .top = 0,
                           .advance = fixed_advance);
     }
-    const unsigned long long pixels = measured.width * measured.height;
-    const unsigned long long capacity = pixels + 4ULL;
+    // the scratch comes after the cover, on the boundary of a word
+    const unsigned long long capacity = ((measured.width * measured.height) + 4ULL + 7ULL) & ~7ULL;
     const unsigned long long scratch_bytes =
         EMBED_CALL(font_contours.bytes, FontContoursCfg, .contours = glyphs->contours);
-    // the coverage floats, the edges' scratch and the coverage bytes lie in the glyphs' work part, one glyph's at a
-    // time
-    float *const floats =
-        (float *)(void *)EMBED_CALL(block_part.span, BlockPartCfg, .part = BLOCK_GLYPH_WORK,
-                                    .bytes = (capacity * EMBED_SIZEOF(*floats)) + scratch_bytes + pixels);
-    if (floats == EMBED_NULL)
+    // the cover and the scratch of the edges lie in the glyphs' work part, one glyph's at a time
+    unsigned char *const bytes =
+        EMBED_CALL(block_part.span, BlockPartCfg, .part = BLOCK_GLYPH_WORK, .bytes = capacity + scratch_bytes);
+    if (bytes == EMBED_NULL)
     {
         return COMPOSITOR_NO_GLYPH;
     }
     FontMask drawn;
-    EMBED_CALL(font_contours.rasterize, FontContoursCfg, .contours = glyphs->contours, .reach = (float)reach / 65536.0f,
-               .mask_bits = &drawn, .cover = floats, .capacity = capacity, .scratch = floats + capacity,
+    EMBED_CALL(font_contours.rasterize, FontContoursCfg, .contours = glyphs->contours, .reach = (embed_i32)reach,
+               .mask_bits = &drawn, .cover = bytes, .capacity = capacity, .scratch = bytes + capacity,
                .scratch_bytes = scratch_bytes);
-    unsigned char *const bytes = (unsigned char *)(void *)(floats + capacity) + scratch_bytes;
-    for (unsigned long long at = 0ULL; at < (drawn.width * drawn.height); at += 1ULL)
-    {
-        // a coverage from 0 to 1 by 255, rounded, is a byte
-        bytes[at] = (unsigned char)((floats[at] * 255.0f) + 0.5f);
-    }
     // a glyph's sides are far inside 32 bits
     return EMBED_CALL(compositor_atlas.bake, CompositorGlyphBakeCfg, .compositor = args->compositor, .face = args->face,
                       .size = args->size, .glyph = args->character, .phase = phase, .coverage = bytes,
@@ -1212,8 +1198,7 @@ GlyphsFixed window_text_draw(const GlyphsFaceSizeCfg *args)
     const int exact = args->pitch_64ths != 0u;
     // the code faces go to whole pixels, where the cells of a grid stand
     const int grid = !exact && (args->face <= FACE_CODE_BOLD_ITALIC);
-    // The nearest place is half a step away at most, and a glyph at an exact size takes the quarter at or left of its
-    // pen
+    // The nearest place is half a step away at most. A glyph at an exact size takes the quarter at or left of its pen
     const GlyphsFixed half = exact ? 0 : (grid ? (GLYPHS_ONE / 2) : (GLYPHS_ONE / 8));
     unsigned long long at = 0ULL;
     while (at < args->length)
