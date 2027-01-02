@@ -434,6 +434,11 @@ static void wayland_keyboard_event(WaylandDisplay *display, WaylandEvent *event)
     }
 }
 
+WaylandSystem *wayland_window_at(unsigned int at)
+{
+    return s_systems[at].taken ? &s_systems[at] : EMBED_NULL;
+}
+
 // ---- the pointer ----
 
 // the window whose surface is `surface`, or EMBED_NULL

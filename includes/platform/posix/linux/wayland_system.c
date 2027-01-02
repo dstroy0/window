@@ -139,7 +139,6 @@ WaylandSystem *wayland_system_owner_open(const SystemPositionTitleCfg *args, Way
     system->events = args->events;
     system->context = args->context;
     system->owner = owner;
-    owner->owned = system;
     wayland_window_init(system, args);
     return system;
 }
@@ -248,10 +247,6 @@ void wayland_system_close(WaylandSystem *system)
     wayland_pool_release(system);
     (void)wayland_wire_flush(wire);
     system->surface = 0u;
-    if (system->owner != EMBED_NULL)
-    {
-        system->owner->owned = EMBED_NULL;
-    }
 }
 
 void wayland_system_free(WaylandSystem *system)

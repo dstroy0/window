@@ -72,7 +72,6 @@ struct X11System
     X11Id settings_owner;
     X11Id settings;
     X11System *owner;
-    X11System *owned;
     // where the top left of the client is on the root, for the surfaces of the pointers. The window reads it from the
     // server when the server maps or moves the window. It keeps it from the root and client places of each pointer
     // event, with no request to the server
@@ -1362,43 +1361,10 @@ EMBED_INLINE void system_motion(const SystemX11Ctx *args)
                                  .mods = EMBED_CALL(system_mods, SystemX11Ctx, .state = event->state)});
 }
 
-// one event of the display's taken
-static void system_event(const SystemX11Ctx *args)
+// one event of the window `args->system` taken
+static void system_window_event(const SystemX11Ctx *args)
 {
     const X11Event *const event = args->event;
-    // the X input extension's events name no window: they are the mouse's raw motion
-    if (event->code == X11_GENERIC_EVENT)
-    {
-        // the window of the drag can be the one that this window owns, on the same connection
-        if ((s_drag.system != EMBED_NULL) && (s_drag.system->display == args->system->display) &&
-            (s_drag.mouse != 0u) && (event->extension == s_drag.input_opcode) &&
-            (x11_xi_raw_device(event) == s_drag.mouse))
-        {
-            EMBED_CALL(system_drag_moved, SystemX11Ctx, .event = event);
-            return;
-        }
-        EMBED_CALL(system_raw_read, SystemX11Ctx, .system = args->system, .event = event);
-        return;
-    }
-    // a window owned shares this one's connection and its events come through its loop
-    if ((args->system->owned != EMBED_NULL) && (event->window == args->system->owned->window))
-    {
-        EMBED_CALL(system_event, SystemX11Ctx, .system = args->system->owned, .event = event, .repeat = args->repeat);
-        return;
-    }
-    if ((args->system->settings_owner != X11_NONE) && (event->window == args->system->settings_owner))
-    {
-        if (event->code == X11_DESTROY_NOTIFY)
-        {
-            args->system->settings_owner = X11_NONE;
-            args->system->events->motion(args->system->context);
-        }
-        else if ((event->code == X11_PROPERTY_NOTIFY) && (event->atom == args->system->settings))
-        {
-            args->system->events->motion(args->system->context);
-        }
-        return;
-    }
     switch (event->code)
     {
     case X11_EXPOSE:
@@ -1517,6 +1483,60 @@ static void system_event(const SystemX11Ctx *args)
         break;
     default:
         break;
+    }
+}
+
+// The open window of `display` whose id is `window`, or EMBED_NULL. The server can still send events of a window that
+// closed, and they are for no window
+static X11System *system_window_of(const X11Wire *display, X11Id window)
+{
+    for (unsigned int at = 0u; at < SYSTEM_WINDOWS; at += 1u)
+    {
+        X11System *const system = &s_systems[at];
+        if (system->taken && !system->closed && (system->display == display) && (system->window == window))
+        {
+            return system;
+        }
+    }
+    return EMBED_NULL;
+}
+
+// One event of the display taken. A window and those that it owns share a connection, and the loop of the owner takes
+// the events of each
+static void system_event(const SystemX11Ctx *args)
+{
+    const X11Event *const event = args->event;
+    // the X input extension's events name no window: they are the mouse's raw motion
+    if (event->code == X11_GENERIC_EVENT)
+    {
+        // the window of the drag can be the one that this window owns, on the same connection
+        if ((s_drag.system != EMBED_NULL) && (s_drag.system->display == args->system->display) &&
+            (s_drag.mouse != 0u) && (event->extension == s_drag.input_opcode) &&
+            (x11_xi_raw_device(event) == s_drag.mouse))
+        {
+            EMBED_CALL(system_drag_moved, SystemX11Ctx, .event = event);
+            return;
+        }
+        EMBED_CALL(system_raw_read, SystemX11Ctx, .system = args->system, .event = event);
+        return;
+    }
+    if ((args->system->settings_owner != X11_NONE) && (event->window == args->system->settings_owner))
+    {
+        if (event->code == X11_DESTROY_NOTIFY)
+        {
+            args->system->settings_owner = X11_NONE;
+            args->system->events->motion(args->system->context);
+        }
+        else if ((event->code == X11_PROPERTY_NOTIFY) && (event->atom == args->system->settings))
+        {
+            args->system->events->motion(args->system->context);
+        }
+        return;
+    }
+    X11System *const system = system_window_of(args->system->display, event->window);
+    if (system != EMBED_NULL)
+    {
+        EMBED_CALL(system_window_event, SystemX11Ctx, .system = system, .event = event, .repeat = args->repeat);
     }
 }
 
@@ -1885,7 +1905,6 @@ X11System *x11_system_owner_open(const SystemPositionTitleCfg *args, X11System *
     // XSetTransientForHint writes it
     x11_change_property(system->display, system->window, X11_ATOM_WM_TRANSIENT_FOR, X11_ATOM_WINDOW, 32u,
                         &owner->window, 1u);
-    owner->owned = system;
     x11_map_window(system->display, system->window);
     (void)x11_wire_flush(system->display);
     return system;
@@ -2062,10 +2081,6 @@ void x11_system_close(X11System *system)
         x11_free_colormap(system->display, system->colormap);
     }
     (void)x11_wire_flush(system->display);
-    if (system->owner != EMBED_NULL)
-    {
-        system->owner->owned = EMBED_NULL;
-    }
     // The connection stays open until the free. An input can close the window, and the program that gave the close goes
     // on with its frame and its calls on the window
 }

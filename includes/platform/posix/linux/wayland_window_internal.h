@@ -292,7 +292,6 @@ struct WaylandSystem
     embed_u32 slot_bit;
     WaylandDisplay *display;
     WaylandSystem *owner;
-    WaylandSystem *owned;
     const SystemEvents *events;
     void *context;
     WaylandId surface;
@@ -458,6 +457,8 @@ void wayland_display_let_go(void);
 // the connection where it is open, else EMBED_NULL
 WaylandDisplay *wayland_display_current(void);
 WaylandSystem *wayland_record_take(void);
+// the window of the record `at`, from 0 to SYSTEM_WINDOWS, or EMBED_NULL where no window has it
+WaylandSystem *wayland_window_at(unsigned int at);
 // the first window that has a surface, or EMBED_NULL
 const WaylandSystem *wayland_window_first(void);
 
@@ -465,7 +466,7 @@ const WaylandSystem *wayland_window_first(void);
 
 void wayland_pool_release(WaylandSystem *system);
 void wayland_commit(WaylandSystem *system);
-int wayland_ground_due(WaylandSystem *system);
+int wayland_ground_due(const WaylandSystem *system);
 int wayland_output_units(const WaylandOutput *output, WindowArea *area, unsigned int *scale);
 void wayland_extent_read(const WaylandDisplay *display, WaylandExtent *extent);
 unsigned int wayland_scale_found(const WaylandSystem *system, unsigned int fractional);

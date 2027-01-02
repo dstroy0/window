@@ -134,9 +134,7 @@ struct System
     unsigned int height;
     int scale;
     System *owner;
-    System *owned;
-    // whether a modal window that this one owns is open: then this one takes no input
-    int blocked;
+    // whether the window that owns this one takes no input while this one is open
     int modal;
     // The modifier flags down at the last change of them. Then 1 while a shift key is down with no other modifier. A
     // key or a button after it ends the tap
@@ -362,6 +360,19 @@ static System *system_of(const SystemMacCtx *args)
     return EMBED_NULL;
 }
 
+// the open modal window that `owner` owns, or EMBED_NULL. While one is open, its owner takes no input
+static System *system_modal_of(const System *owner)
+{
+    for (unsigned int at = 0u; at < SYSTEM_WINDOWS; at += 1u)
+    {
+        if (s_systems[at].taken && !s_systems[at].closed && s_systems[at].modal && (s_systems[at].owner == owner))
+        {
+            return &s_systems[at];
+        }
+    }
+    return EMBED_NULL;
+}
+
 // the first record no window is on, cleared and taken: EMBED_NULL where every one is
 static System *system_record_take(void)
 {
@@ -418,7 +429,7 @@ EMBED_INLINE void system_input(const SystemMacCtx *args)
     {
         args->system->shift_alone = 0;
     }
-    if (!args->system->blocked)
+    if (system_modal_of(args->system) == EMBED_NULL)
     {
         EMBED_CALL(args->system->events->input, EachInputCfg, .context = args->system->context, .input = args->input);
     }
@@ -878,13 +889,15 @@ static void system_view_left_down(id self, SEL command, id event)
 {
     (void)command;
     System *const system = EMBED_CALL(system_of, SystemMacCtx, .object = self);
-    if ((system == EMBED_NULL) || system->blocked)
+    if (system == EMBED_NULL)
     {
-        if ((system != EMBED_NULL) && (system->owned != EMBED_NULL))
-        {
-            // a window under a modal one gives the modal one the focus
-            (void)system_send_id(system->owned->window, "makeKeyAndOrderFront:", (id)EMBED_NULL);
-        }
+        return;
+    }
+    const System *const modal = system_modal_of(system);
+    if (modal != EMBED_NULL)
+    {
+        // a window under a modal one gives the modal one the focus
+        (void)system_send_id(modal->window, "makeKeyAndOrderFront:", (id)EMBED_NULL);
         return;
     }
     Input down = EMBED_CALL(system_at, SystemMacCtx, .system = system, .event = event);
@@ -1396,8 +1409,6 @@ System *system_owner_open(const SystemPositionTitleCfg *args)
     system_window_make(system, args->place, args->title);
     ((void (*)(id, SEL, id, long))objc_msgSend)(owner->window, system_selector("addChildWindow:ordered:"),
                                                 system->window, SYSTEM_ORDERED_ABOVE);
-    owner->owned = system;
-    owner->blocked = args->modal;
     if (args->decorated)
     {
         EMBED_CALL(system_table.act, SystemCfg, .system = system, .act = ACT_DECORATED);
@@ -1485,8 +1496,6 @@ void system_close(const SystemCfg *args)
     if (system->owner != EMBED_NULL)
     {
         (void)system_send_id(system->owner->window, "removeChildWindow:", system->window);
-        system->owner->owned = EMBED_NULL;
-        system->owner->blocked = 0;
     }
     else
     {

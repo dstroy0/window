@@ -915,6 +915,19 @@ void test_wayland_system_ground(void)
               "the first picture goes whole");
     system->ground_at = 0LL;
     cli_check(wayland_ground_due(system) == -1, "a window with a picture has no background to show");
+
+    WaylandSystem *const first = opened_with(&(SystemPositionTitleCfg){.place = &(WindowPosition){0}}, system);
+    WaylandSystem *const last = opened_with(&(SystemPositionTitleCfg){.place = &(WindowPosition){0}}, system);
+    wayland_system_close(last);
+    wayland_system_free(last);
+    configured(first, 0u, 0u, XDG_TOPLEVEL_STATE_ACTIVATED, 9u);
+    first->ground_at = 0LL;
+    (void)wayland_ground_due(system);
+    looked();
+    cli_check(requested(first->surface, WL_SURFACE_ATTACH),
+              "a window owned stays with its owner as another one closes");
+    wayland_system_close(first);
+    wayland_system_free(first);
     closed(system);
 #else
     cli_check(1, "the window is a part of Linux");
@@ -1212,9 +1225,8 @@ void test_wayland_system_acts(void)
     wayland_system_close(third);
     wayland_system_free(third);
     wayland_system_close(second);
-    cli_check((system->display->keyboard_focus == EMBED_NULL) && (system->display->pointer_focus == EMBED_NULL) &&
-                  (system->owned == EMBED_NULL),
-              "a window that closes leaves the input and its owner");
+    cli_check((system->display->keyboard_focus == EMBED_NULL) && (system->display->pointer_focus == EMBED_NULL),
+              "a window that closes leaves the input");
     wayland_system_free(second);
     closed(system);
 #else

@@ -499,15 +499,17 @@ static void wayland_append(const SystemWaylandCtx *args)
     wayland_commit(system);
 }
 
-// The background of `system` and of each window that it owns, committed where no picture came in time. The compositor
+// The background of each window on the connection of `system`, committed where no picture came in time. The compositor
 // shows a surface only from its first buffer, and a program that runs thus always shows its window. The answer is the
 // milliseconds to the next one, or -1 where no window waits
-int wayland_ground_due(WaylandSystem *system)
+int wayland_ground_due(const WaylandSystem *system)
 {
     int next = -1;
-    for (WaylandSystem *one = system; one != EMBED_NULL; one = one->owned)
+    for (unsigned int at = 0u; at < SYSTEM_WINDOWS; at += 1u)
     {
-        if (!one->configured || one->pictured || one->closed || (one->width == 0u) || (one->height == 0u))
+        WaylandSystem *const one = wayland_window_at(at);
+        if ((one == EMBED_NULL) || (one->display != system->display) || !one->configured || one->pictured ||
+            one->closed || (one->width == 0u) || (one->height == 0u))
         {
             continue;
         }
