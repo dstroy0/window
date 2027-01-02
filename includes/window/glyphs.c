@@ -20,15 +20,21 @@
 #define GLYPHS_FILE_SLACK 64ULL
 // the mark of a size key that holds an exact size in 64ths of a pixel and a quarter phase, apart from a whole size
 #define GLYPHS_EXACT 0x80000000u
+// the place of the phase in the key of a whole size, past each size in pixels
+#define GLYPHS_PHASE 24u
+// A pen in 65536ths of a pixel: one pixel, and the bits below a pixel and below a quarter of one
+#define PEN_ONE 65536
+#define PEN_BITS 16
+#define PEN_QUARTER_BITS 14
 
-// The key of a glyph's size in the caches: the whole `size`. Where `pitch` is more than 0, the key is the mark and the
-// pitch in 64ths of a pixel. The phase goes in the low two bits. A pitch is a few hundred pixels at most, far inside
-// the key
+// The key of a glyph's size in the caches: the whole `size` with its phase past it. Where `pitch` is more than 0, the
+// key is the mark and the pitch in 64ths of a pixel. The phase goes in the low two bits. A pitch is a few hundred
+// pixels at most, far inside the key
 static unsigned int glyphs_size_key(unsigned int size, float pitch, unsigned int phase)
 {
     if (pitch <= 0.0f)
     {
-        return size;
+        return size | ((phase & 3u) << GLYPHS_PHASE);
     }
     return GLYPHS_EXACT | (((unsigned int)arith_round_f32(pitch * 64.0f)) << 2u) | (phase & 3u);
 }
@@ -803,7 +809,7 @@ const RasterMask *window_glyph(const GlyphsFaceLetterCfg *args)
             &(GlyphsCtx){.face = had, .character = args->character, .size = size, .advance = advance});
     }
     const Font *const font = &s_glyphs.face[had];
-    // a glyph at an exact size takes its pitch and its phase, and a whole size neither
+    // a glyph at an exact size takes its pitch in place of its size
     const int exact = args->pitch > 0.0f;
     const float pixels = exact ? args->pitch : (float)size;
     const unsigned int key = glyphs_size_key(size, args->pitch, args->phase);
@@ -823,7 +829,7 @@ const RasterMask *window_glyph(const GlyphsFaceLetterCfg *args)
     s_glyphs.contours->contours = 0u;
     s_glyphs.contours->matrices = 0u;
     // the outline moves right a quarter of a pixel for each place of its phase
-    const float matrix[6] = {scale, 0.0f, 0.0f, scale, exact ? (float)(args->phase & 3u) * 0.25f : 0.0f, 0.0f};
+    const float matrix[6] = {scale, 0.0f, 0.0f, scale, (float)(args->phase & 3u) * 0.25f, 0.0f};
     EMBED_CALL(font_glyph_matrix.outline, FontGlyphMatrixCfg, .font = font, .glyph = glyph, .matrix = matrix,
                .depth = 0u, .out = s_glyphs.contours);
     // A glyph at an exact size draws a page as a printed page shows it, with the least dark. A glyph at a whole size
@@ -1063,7 +1069,7 @@ static const GlyphCell *glyphs_cell_init(const GlyphsCtx *args)
     cell->used = 1;
     const unsigned int place = glyphs->celled;
     glyphs->cell[place] = made;
-    glyphs_place_noted(&glyphs->cell_order, (WindowGlyphPlace){{had, character, size, color}, place});
+    glyphs_place_noted(&glyphs->cell_order, (WindowGlyphPlace){{had, character, key, color}, place});
     glyphs->celled += 1u;
     return &glyphs->cell[place];
 }
@@ -1104,8 +1110,9 @@ EMBED_INLINE AsciiTable *glyphs_ascii_table(const GlyphsCtx *args)
 const GlyphCell *window_glyph_cell(const GlyphsFaceLetterCfg *args)
 {
     float *advance = args->advance;
-    // a glyph at an exact size, or past the ASCII tables, goes to the cells by its key
-    if ((args->pitch > 0.0f) || (args->character < ASCII_FIRST) || (args->character >= ASCII_FIRST + ASCII_COUNT))
+    // a glyph at an exact size, at a phase, or past the ASCII tables, goes to the cells by its key
+    if ((args->pitch > 0.0f) || ((args->phase & 3u) != 0u) || (args->character < ASCII_FIRST) ||
+        (args->character >= ASCII_FIRST + ASCII_COUNT))
     {
         return EMBED_CALL(glyphs_cell_init, GlyphsCtx, .face = args->face, .character = args->character,
                           .size = args->size, .color = args->color, .advance = advance, .pitch = args->pitch,
@@ -1145,8 +1152,13 @@ void window_glyph_cell_layout(const GlyphsRasterCfg *args)
 
 float window_text_draw(const GlyphsFaceSizeCfg *args)
 {
-    float x = args->x_f32;
     const int exact = args->pitch > 0.0f;
+    // the code faces go to whole pixels, where the cells of a grid stand
+    const int grid = !exact && (args->face <= FACE_CODE_BOLD_ITALIC);
+    // The pen counts in 65536ths of a pixel, as the atlas counts an advance. The nearest place is half a step away at
+    // most, and a glyph at an exact size takes the quarter at or left of its pen
+    embed_i64 pen = (embed_i64)(args->x_f32 * (float)PEN_ONE);
+    const embed_i64 half = exact ? 0 : (grid ? (PEN_ONE / 2) : (PEN_ONE / 8));
     unsigned long long at = 0ULL;
     while (at < args->length)
     {
@@ -1154,11 +1166,10 @@ float window_text_draw(const GlyphsFaceSizeCfg *args)
         const unsigned int character = EMBED_CALL(utf8_at.character, Utf8AtCfg, .text = args->text,
                                                   .size = args->length, .at = at, .length = &consumed);
         at += (consumed != 0ULL) ? consumed : 1ULL;
-        // A glyph at an exact size stands on the whole pixel at or left of its pen. Its phase draws the rest to a
-        // quarter of a pixel. A glyph at a whole size stands on the nearest whole pixel
-        const float whole = exact ? arith_floor_f32(x) : arith_round_f32(x);
-        // the share of a pixel past the whole one, in quarters, is below 4
-        const unsigned int phase = exact ? ((unsigned int)((x - whole) * 4.0f) & 3u) : 0u;
+        // A glyph stands on a whole pixel, and its phase draws the rest to a quarter of a pixel. Letters that all go to
+        // whole pixels would have uneven spaces and run into each other at a small size
+        const embed_i64 place = pen + half;
+        const unsigned int phase = grid ? 0u : ((unsigned int)(place >> PEN_QUARTER_BITS) & 3u);
         float advance = 0.0f;
         const GlyphCell *const cell = EMBED_CALL(
             glyphs_face_character.glyph_cell, GlyphsFaceLetterCfg, .face = args->face, .character = character,
@@ -1167,11 +1178,12 @@ float window_text_draw(const GlyphsFaceSizeCfg *args)
         {
             // a pixel's place is far inside what an int represents
             EMBED_CALL(glyphs_raster.glyph_cell_layout, GlyphsRasterCfg, .raster = args->raster, .cell = cell,
-                       .x = (int)whole, .y = args->y, .clip = args->clip);
+                       .x = (int)(place >> PEN_BITS), .y = args->y, .clip = args->clip);
         }
-        x += advance;
+        // an advance in pixels is a few hundred at the most, far inside the pen
+        pen += (embed_i64)((advance * (float)PEN_ONE) + 0.5f);
     }
-    return x;
+    return (float)pen / (float)PEN_ONE;
 }
 
 // The advance of `character` in `face` at `size` pixels. The table of the font gives it, and thus a text that no one

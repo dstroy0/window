@@ -260,9 +260,9 @@ float glyphs_descent(const GlyphsFaceCfg *args);
 int glyphs_baseline(const GlyphsFaceCfg *args);
 float glyphs_cell(const GlyphsFaceLetterCfg *args);
 // `length` bytes of the UTF-8 `text` drawn in `face` at `size` from `x` on the baseline `y`. The ink is `color`, no
-// further than `clip`, and the call gives the x after it. Then the width the text takes. Where `pitch` is more than
-// 0, each glyph draws at `pitch` pixels an em, at its place to a quarter of a pixel. The pen then moves by its exact
-// advance
+// further than `clip`, and the call gives the x after it. Then the width the text takes. Each glyph draws
+// at its place to a quarter of a pixel, and the code faces at a whole pixel. Where `pitch` is more than 0, each glyph
+// draws at `pitch` pixels an em, and the code faces go to the quarters too. The pen moves by its exact advance
 float window_text_draw(const GlyphsFaceSizeCfg *args);
 // The glyph of `character` in `face` at `size` pixels an em, put into the atlas of the compositor at the place `phase`
 // across a pixel. The code moves its outline right by a quarter of a pixel for each place, and draws it as
@@ -286,8 +286,8 @@ struct GlyphsFaceSizeCfg
 };
 
 // A glyph at an exact size. Where `pitch` is more than 0, the glyph draws at `pitch` pixels an em in place of `size`.
-// It moves right by `phase` quarters of a pixel. The caches key it by its size in 64ths of a pixel and its phase, apart
-// from the whole sizes
+// The caches key it by its size in 64ths of a pixel and its phase, apart from the whole sizes. A glyph of either kind
+// moves right by `phase` quarters of a pixel
 struct GlyphsFaceLetterCfg
 {
     unsigned int face;
