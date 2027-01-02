@@ -386,7 +386,8 @@ EMBED_INLINE void pointer_sprite_bake(const PointerCtx *args)
                 const double length = arith_root((toward_x * toward_x) + (toward_y * toward_y));
                 double facing = (length > 0.0) ? (-(toward_x + toward_y) * 0.70710678118654752 / length) : 0.0;
                 facing = (facing < 0.0) ? 0.0 : facing;
-                double band = 1.0 - (__builtin_fabs(depth - (POINTER_GLINT_AT * scale)) / (POINTER_GLINT_HALF * scale));
+                const double beyond = depth - (POINTER_GLINT_AT * scale);
+                double band = 1.0 - (((beyond < 0.0) ? -beyond : beyond) / (POINTER_GLINT_HALF * scale));
                 band = (band < 0.0) ? 0.0 : band;
                 const double glinted = lit ? (0.35 * (1.0 - across)) : (band * facing * facing);
                 made = pointer_over(made, glint, glint.alpha * cover * glinted);

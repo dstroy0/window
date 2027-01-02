@@ -6,6 +6,7 @@
 // same pixels both ways. A glyph run draws the coverage of each glyph out of the atlas, lifted through the contrast
 // band of its ground. A region goes to its draw in compositor_blend.c, and a sprite to its own in compositor_sprite.c
 #include "atlas_internal.h"
+#include "clz/clz.h"
 #include "compositor_internal.h"
 
 #include "base/job_ring/job_workers.h"
@@ -999,16 +1000,13 @@ void compositor_damage(const CompositorDamageCfg *args)
 // four pixels of `source` put over four of `target` in one vector, as compositor_over_one puts one
 EMBED_INLINE CompositorBytes compositor_over_four(CompositorBytes target, CompositorBytes source)
 {
-    const CompositorBytes alpha =
-        __builtin_shufflevector(source, source, 3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15);
-    const CompositorBytes retain = (CompositorBytes)(255u - alpha);
-    CompositorWide product =
-        (__builtin_convertvector(target, CompositorWide) * __builtin_convertvector(retain, CompositorWide)) + 128u;
+    const CompositorWide retain = 255u - compositor_lanes_alpha(source);
+    CompositorWide product = (compositor_lanes_wide(target) * retain) + 128u;
     product = (product + (product >> 8u)) >> 8u;
-    CompositorWide sum = product + __builtin_convertvector(source, CompositorWide);
+    CompositorWide sum = product + compositor_lanes_wide(source);
     // a lane past 255 comes down to 255. The compare is all ones in such a lane
     sum = sum - ((CompositorWide)(sum > 255u) & (sum - 255u));
-    return __builtin_convertvector(sum, CompositorBytes);
+    return compositor_lanes_bytes(sum);
 }
 #endif
 
@@ -1770,7 +1768,7 @@ embed_u32 compositor_compose(const CompositorComposeCfg *args)
         while (marked != 0ULL)
         {
             // the lowest set bit's place is below 64
-            const embed_u32 cell = (word << 6u) + (embed_u32)__builtin_ctzll(marked);
+            const embed_u32 cell = (word << 6u) + (embed_u32)EMBED_CALL(clz.trail, ClzCfg, .val = marked);
             marked &= marked - 1ULL;
             // a tile lies inside its surface: none of its terms is negative
             const CompositorRect rect = compositor_cell_rect(surface, cell);

@@ -214,7 +214,6 @@ EMBED_INLINE embed_u32 capsule_share_one(const CapsuleRow *row, const CapsuleRun
 // four floats, and four whole numbers
 typedef float CapsuleFloats EMBED_VECTOR(16);
 typedef embed_i32 CapsuleInts EMBED_VECTOR(16);
-typedef unsigned short CapsuleShorts EMBED_VECTOR(8);
 // the forms of the lanes at any address, for a load and a store
 EMBED_RAW_TYPE(CompositorBytes, CapsuleBytesRaw);
 EMBED_RAW_TYPE(CompositorDeeps, CapsuleDeepsRaw);
@@ -229,12 +228,13 @@ EMBED_INLINE CapsuleFloats capsule_splat(float value)
 EMBED_INLINE CompositorBytes capsule_covered(embed_u32 color, CapsuleInts shares)
 {
     const CompositorWords four = {color, color, color, color};
-    const CompositorWide channels = __builtin_convertvector((CompositorBytes)four, CompositorWide);
+    const CompositorWide channels = compositor_lanes_wide((CompositorBytes)four);
     // a share lies from 0 to 256, and its product with a channel fits 16 bits
-    const CapsuleShorts narrow = __builtin_convertvector(shares, CapsuleShorts);
-    const CompositorWide spread =
-        __builtin_shufflevector(narrow, narrow, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3);
-    return __builtin_convertvector((channels * spread) >> (unsigned short)8u, CompositorBytes);
+    const unsigned short share[4] = {(unsigned short)shares[0], (unsigned short)shares[1], (unsigned short)shares[2],
+                                     (unsigned short)shares[3]};
+    const CompositorWide spread = {share[0], share[0], share[0], share[0], share[1], share[1], share[1], share[1],
+                                   share[2], share[2], share[2], share[2], share[3], share[3], share[3], share[3]};
+    return compositor_lanes_bytes((channels * spread) >> (unsigned short)8u);
 }
 
 // the larger and the smaller of each lane. No lane holds a float that is not a number
@@ -300,8 +300,10 @@ EMBED_INLINE CapsuleInts capsule_shares(const CapsuleRow *row, const CapsuleFour
     const CapsuleFloats free = ((run->reach - distance) * capsule_splat(256.0f)) + capsule_splat(0.5f);
     const CapsuleFloats held =
         capsule_lanes_least(capsule_lanes_most(free, capsule_splat(0.5f)), capsule_splat(256.5f));
-    CapsuleInts shares = __builtin_convertvector(held, CapsuleInts);
-    const CapsuleFloats rest = held - __builtin_convertvector(shares, CapsuleFloats);
+    // a lane lies from 0.5 to 256.5, and the cast takes its whole part
+    CapsuleInts shares = (CapsuleInts){(embed_i32)held[0], (embed_i32)held[1], (embed_i32)held[2], (embed_i32)held[3]};
+    const CapsuleFloats rest =
+        held - (CapsuleFloats){(float)shares[0], (float)shares[1], (float)shares[2], (float)shares[3]};
     const CapsuleInts near = (rest < run->low) | (rest > run->high);
     // the lanes do not decide a float beside the edge of a share
     const embed_u32 checked = ((near[0] | near[1] | near[2] | near[3]) != 0) ? 4u : 0u;
@@ -496,9 +498,13 @@ static void capsule_deep_drawn(const CompositorDrawCfg *args, const CapsuleLine 
             const CompositorBytes pixels = capsule_covered(color, capsule_shares(&row, &run, &ways[four], four * 4u));
             CompositorDeeps low = *(const CapsuleDeepsRaw *)place;
             CompositorDeeps high = *(const CapsuleDeepsRaw *)(place + 2u);
-            low = compositor_deep_two(low, __builtin_shufflevector(pixels, pixels, 0, 1, 2, 3, 4, 5, 6, 7),
+            low = compositor_deep_two(low,
+                                      (CompositorPair){pixels[0], pixels[1], pixels[2], pixels[3], pixels[4], pixels[5],
+                                                       pixels[6], pixels[7]},
                                       COMPOSITOR_NORMAL);
-            high = compositor_deep_two(high, __builtin_shufflevector(pixels, pixels, 8, 9, 10, 11, 12, 13, 14, 15),
+            high = compositor_deep_two(high,
+                                       (CompositorPair){pixels[8], pixels[9], pixels[10], pixels[11], pixels[12],
+                                                        pixels[13], pixels[14], pixels[15]},
                                        COMPOSITOR_NORMAL);
             *(CapsuleDeepsRaw *)place = low;
             *(CapsuleDeepsRaw *)(place + 2u) = high;

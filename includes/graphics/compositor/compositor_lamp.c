@@ -16,6 +16,7 @@
 // straight over the target, with no light.
 //
 // Last, each lamp with a volume, whose top layer this is, adds its light in empty space.
+#include "clz/clz.h"
 #include "compositor_internal.h"
 
 #include "base/arith/arith.h"
@@ -2685,7 +2686,7 @@ static embed_u32 lamp_top_layer(embed_u32 layers)
 {
     const embed_u32 kept = layers & LAMP_LAYER_BITS;
     // a word with a bit set has fewer than 32 leading zeros
-    return (kept == 0u) ? COMPOSITOR_LAYERS : (31u - (embed_u32)__builtin_clz(kept));
+    return (kept == 0u) ? COMPOSITOR_LAYERS : (63u - (embed_u32)EMBED_CALL(clz.lead, ClzCfg, .val = kept));
 }
 
 void compositor_lamp_layer(const CompositorPartCfg *args)

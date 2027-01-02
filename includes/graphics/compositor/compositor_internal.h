@@ -117,13 +117,8 @@ EMBED_INLINE embed_i32 compositor_lamp_reach(embed_u32 side, float scale)
     return (embed_i32)((side + texels - 1u) / texels);
 }
 
-// whether the build has the vector blend: the target has vectors and the compiler has the builtins that turn and widen
-// them
-#if EMBED_HAS_VECTOR_SIZE && EMBED_HAS_BUILTIN(__builtin_shufflevector) && EMBED_HAS_BUILTIN(__builtin_convertvector)
-#define COMPOSITOR_VECTOR 1
-#else
-#define COMPOSITOR_VECTOR 0
-#endif
+// whether the build has the vector blend, which needs a target with vectors alone. C casts each lane to another width
+#define COMPOSITOR_VECTOR EMBED_HAS_VECTOR_SIZE
 
 // whether the compiler has the square root, the max and the min that act on each lane of a vector and on a scalar
 #if EMBED_HAS_BUILTIN(__builtin_elementwise_sqrt) && EMBED_HAS_BUILTIN(__builtin_elementwise_max) &&                   \
@@ -138,6 +133,32 @@ EMBED_INLINE embed_i32 compositor_lamp_reach(embed_u32 side, float scale)
 typedef unsigned char CompositorBytes EMBED_VECTOR(16);
 typedef unsigned short CompositorWide EMBED_VECTOR(32);
 typedef embed_u32 CompositorWords EMBED_VECTOR(16);
+
+// each byte of `bytes` in a lane of 16 bits
+EMBED_INLINE CompositorWide compositor_lanes_wide(CompositorBytes bytes)
+{
+    return (CompositorWide){bytes[0], bytes[1], bytes[2],  bytes[3],  bytes[4],  bytes[5],  bytes[6],  bytes[7],
+                            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]};
+}
+
+// each lane of `wide`, 255 at most, as a byte
+EMBED_INLINE CompositorBytes compositor_lanes_bytes(CompositorWide wide)
+{
+    // a lane is 255 at most, and each cast keeps it
+    return (CompositorBytes){
+        (unsigned char)wide[0],  (unsigned char)wide[1],  (unsigned char)wide[2],  (unsigned char)wide[3],
+        (unsigned char)wide[4],  (unsigned char)wide[5],  (unsigned char)wide[6],  (unsigned char)wide[7],
+        (unsigned char)wide[8],  (unsigned char)wide[9],  (unsigned char)wide[10], (unsigned char)wide[11],
+        (unsigned char)wide[12], (unsigned char)wide[13], (unsigned char)wide[14], (unsigned char)wide[15]};
+}
+
+// the alpha of each of four pixels, in each lane of its pixel
+EMBED_INLINE CompositorWide compositor_lanes_alpha(CompositorBytes pixels)
+{
+    return (CompositorWide){pixels[3],  pixels[3],  pixels[3],  pixels[3],  pixels[7],  pixels[7],
+                            pixels[7],  pixels[7],  pixels[11], pixels[11], pixels[11], pixels[11],
+                            pixels[15], pixels[15], pixels[15], pixels[15]};
+}
 #endif
 
 // A product of two channels of 255, 65025 at most, as a channel of 255: rounded to the nearest, as a divide by 255
@@ -255,9 +276,21 @@ typedef embed_u32 CompositorProducts EMBED_VECTOR(32);
 // the high 16 bits of the product of each lane
 EMBED_INLINE CompositorDeeps compositor_deep_high(CompositorDeeps one, CompositorDeeps other)
 {
-    return __builtin_convertvector(
-        (__builtin_convertvector(one, CompositorProducts) * __builtin_convertvector(other, CompositorProducts)) >> 16u,
-        CompositorDeeps);
+    const CompositorProducts left =
+        (CompositorProducts){one[0], one[1], one[2], one[3], one[4], one[5], one[6], one[7]};
+    const CompositorProducts right =
+        (CompositorProducts){other[0], other[1], other[2], other[3], other[4], other[5], other[6], other[7]};
+    const CompositorProducts high = (left * right) >> 16u;
+    // the high half of a product of 32 bits fits 16 bits
+    return (CompositorDeeps){(unsigned short)high[0], (unsigned short)high[1], (unsigned short)high[2],
+                             (unsigned short)high[3], (unsigned short)high[4], (unsigned short)high[5],
+                             (unsigned short)high[6], (unsigned short)high[7]};
+}
+
+// each byte of `pair` in a lane of 16 bits
+EMBED_INLINE CompositorDeeps compositor_deep_wide(CompositorPair pair)
+{
+    return (CompositorDeeps){pair[0], pair[1], pair[2], pair[3], pair[4], pair[5], pair[6], pair[7]};
 }
 
 // the sum of each lane, at 65535 at most. The compare is all ones in a lane that wrapped
@@ -270,8 +303,8 @@ EMBED_INLINE CompositorDeeps compositor_deep_held(CompositorDeeps one, Composito
 // two pixels of `source` blended over two deep ones by `mode`, as the scalar blend of a row blends one
 EMBED_INLINE CompositorDeeps compositor_deep_two(CompositorDeeps target, CompositorPair source, embed_u32 mode)
 {
-    const CompositorDeeps put = __builtin_convertvector(source, CompositorDeeps);
-    const CompositorDeeps alpha = __builtin_shufflevector(put, put, 3, 3, 3, 3, 7, 7, 7, 7);
+    const CompositorDeeps put = compositor_deep_wide(source);
+    const CompositorDeeps alpha = (CompositorDeeps){put[3], put[3], put[3], put[3], put[7], put[7], put[7], put[7]};
     const CompositorDeeps lifted = put << (unsigned short)8u;
     if (mode == COMPOSITOR_ADDITIVE)
     {

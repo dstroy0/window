@@ -713,7 +713,7 @@ EMBED_INLINE SpritePair sprite_paired(embed_u32 near, embed_u32 next)
 {
     const embed_u64 both = (embed_u64)near | ((embed_u64)next << 32u);
     const CompositorPair bytes = *(const SpritePairRaw *)&both;
-    return __builtin_convertvector(bytes, SpritePair);
+    return (SpritePair){bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7]};
 }
 
 // Four texels mixed, as sprite_mixed mixes them. The mix down comes first and is a whole number of 65280 at most. The
@@ -724,13 +724,15 @@ EMBED_INLINE embed_u32 sprite_mixed_lanes(SpritePair above, SpritePair below, em
     // a share is 256 at most
     const SpritePair mixed = (above * (unsigned short)(256u - down)) + (below * (unsigned short)down);
     const SpriteWays ways = (SpriteWays)(mixed ^ (unsigned short)0x8000u);
-    const SpriteSums near = __builtin_convertvector(__builtin_shufflevector(ways, ways, 0, 1, 2, 3), SpriteSums);
-    const SpriteSums next = __builtin_convertvector(__builtin_shufflevector(ways, ways, 4, 5, 6, 7), SpriteSums);
+    const SpriteSums near = (SpriteSums){ways[0], ways[1], ways[2], ways[3]};
+    const SpriteSums next = (SpriteSums){ways[4], ways[5], ways[6], ways[7]};
     const SpriteSums sums = (near * (embed_i32)(256u - across)) + (next * (embed_i32)across);
     // 32768 times 256 for the sign, and a half of 65536 for the round
     const SpriteSums whole = (sums + (embed_i32)(8388608 + 32768)) >> 16u;
     typedef unsigned char SpriteBytes EMBED_VECTOR(4);
-    const SpriteBytes bytes = __builtin_convertvector(whole, SpriteBytes);
+    // a mix of bytes is a byte
+    const SpriteBytes bytes = (SpriteBytes){(unsigned char)whole[0], (unsigned char)whole[1], (unsigned char)whole[2],
+                                            (unsigned char)whole[3]};
     return *(const SpriteTexelRaw *)&bytes;
 }
 #endif

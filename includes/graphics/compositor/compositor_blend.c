@@ -87,22 +87,14 @@ EMBED_INLINE CompositorWide blend_rounded_four(CompositorWide product)
     return (lifted + (lifted >> 8u)) >> 8u;
 }
 
-// the alpha of each of four pixels, in each lane of its pixel
-EMBED_INLINE CompositorWide blend_alpha_four(CompositorBytes pixels)
-{
-    const CompositorBytes alpha =
-        __builtin_shufflevector(pixels, pixels, 3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15);
-    return __builtin_convertvector(alpha, CompositorWide);
-}
-
 // four pixels through the two-color tint, as blend_tinted_one tints one
 EMBED_INLINE CompositorBytes blend_tinted_four(CompositorBytes pixels, CompositorWide light, CompositorWide dark_lit)
 {
-    const CompositorWide channel = __builtin_convertvector(pixels, CompositorWide);
-    const CompositorWide alpha = blend_alpha_four(pixels);
+    const CompositorWide channel = compositor_lanes_wide(pixels);
+    const CompositorWide alpha = compositor_lanes_alpha(pixels);
     // a lane past its alpha counts as the alpha. The compare is all ones in a lane below its alpha
     const CompositorWide apart = (alpha - channel) & (CompositorWide)(alpha > channel);
-    return __builtin_convertvector(blend_rounded_four((apart * dark_lit) + (channel * light)), CompositorBytes);
+    return compositor_lanes_bytes(blend_rounded_four((apart * dark_lit) + (channel * light)));
 }
 
 // four pixels of `source` blended over four of `target` by `mode`, as blend_one blends one
@@ -111,9 +103,9 @@ EMBED_INLINE CompositorBytes blend_four(CompositorBytes target, CompositorBytes 
     // the lanes of the alpha of each pixel, all ones, for the alpha of a multiply
     static const CompositorWide s_alpha_lanes = {0u, 0u, 0u, 0xffffu, 0u, 0u, 0u, 0xffffu,
                                                  0u, 0u, 0u, 0xffffu, 0u, 0u, 0u, 0xffffu};
-    const CompositorWide put = __builtin_convertvector(source, CompositorWide);
-    const CompositorWide had = __builtin_convertvector(target, CompositorWide);
-    const CompositorWide kept = blend_rounded_four(had * (255u - blend_alpha_four(source)));
+    const CompositorWide put = compositor_lanes_wide(source);
+    const CompositorWide had = compositor_lanes_wide(target);
+    const CompositorWide kept = blend_rounded_four(had * (255u - compositor_lanes_alpha(source)));
     CompositorWide sum = put + kept;
     if (mode == COMPOSITOR_ADDITIVE)
     {
@@ -130,14 +122,14 @@ EMBED_INLINE CompositorBytes blend_four(CompositorBytes target, CompositorBytes 
     }
     // a lane past 255 comes down to 255. The compare is all ones in such a lane
     sum = sum - ((CompositorWide)(sum > 255u) & (sum - 255u));
-    return __builtin_convertvector(sum, CompositorBytes);
+    return compositor_lanes_bytes(sum);
 }
 
 // a color in each of four pixels, its bytes widened to lanes
 EMBED_INLINE CompositorWide blend_wide_four(embed_u32 color)
 {
     const CompositorWords words = {color, color, color, color};
-    return __builtin_convertvector((CompositorBytes)words, CompositorWide);
+    return compositor_lanes_wide((CompositorBytes)words);
 }
 #endif
 
@@ -316,7 +308,7 @@ void compositor_deep_opaque(embed_u64 *deep, const embed_u32 *source, embed_u64 
     {
         const CompositorPair pair = *(const BlendPairRaw *)(source + at);
         // a lane of a byte times 256 has its low bits clear, and the sum with 1 does not wrap
-        const CompositorDeeps made = (__builtin_convertvector(pair, CompositorDeeps) << (unsigned short)8u) + lefts;
+        const CompositorDeeps made = (compositor_deep_wide(pair) << (unsigned short)8u) + lefts;
         *(BlendDeepsRaw *)(deep + at) = made;
     }
 #endif
@@ -369,7 +361,7 @@ void compositor_deep_row_rounded(const embed_u64 *deep, embed_u32 *pixels, embed
         // The add of a half can wrap a sum past 65407, and that sum is a byte of 255. The compare is all ones there
         const CompositorWide lifted = channels + (unsigned short)128u;
         const CompositorWide whole = (lifted | (CompositorWide)(lifted < channels)) >> (unsigned short)8u;
-        const CompositorBytes bytes = __builtin_convertvector(whole, CompositorBytes);
+        const CompositorBytes bytes = compositor_lanes_bytes(whole);
         *(BlendBytesRaw *)(pixels + at) = bytes;
     }
 #endif

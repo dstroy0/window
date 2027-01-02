@@ -38,7 +38,7 @@ EMBED_RAW_TYPE(BlurPixel, BlurPixelRaw);
 EMBED_INLINE CompositorWords blur_spread(embed_u32 pixel)
 {
     const BlurPixel bytes = *(const BlurPixelRaw *)&pixel;
-    return __builtin_convertvector(bytes, CompositorWords);
+    return (CompositorWords){bytes[0], bytes[1], bytes[2], bytes[3]};
 }
 
 // The pixels of a box from `first` to `end`, and the sum after them. A pixel enters the sum at the far end of the box
@@ -52,7 +52,10 @@ EMBED_INLINE CompositorWords blur_box_span(const BoxCtx *args, CompositorWords s
     embed_u32 *to = args->to + first;
     for (embed_u32 at = first; at < end; at += 1u)
     {
-        const BlurPixel made = __builtin_convertvector(((sum * scale) + 32768u) >> 16u, BlurPixel);
+        const CompositorWords mean = ((sum * scale) + 32768u) >> 16u;
+        // a mean of bytes is a byte
+        const BlurPixel made =
+            (BlurPixel){(unsigned char)mean[0], (unsigned char)mean[1], (unsigned char)mean[2], (unsigned char)mean[3]};
         *(BlurPixelRaw *)to = made;
         to += 1u;
         sum = enters ? (sum + blur_spread(from[at + reach + 1u])) : sum;

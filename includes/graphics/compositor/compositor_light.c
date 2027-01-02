@@ -168,7 +168,8 @@ EMBED_INLINE LightFloats light_splat(float value)
 // one byte of each of four pixels, from the bit `shift` on, as floats
 EMBED_INLINE LightFloats light_bytes(CompositorWords pixels, embed_u32 shift)
 {
-    return __builtin_convertvector((pixels >> shift) & 0xffu, LightFloats);
+    const CompositorWords bytes = (pixels >> shift) & 0xffu;
+    return (LightFloats){(float)bytes[0], (float)bytes[1], (float)bytes[2], (float)bytes[3]};
 }
 
 // a channel lit, as light_one lights it, rounded to its byte in the lane of its pixel
@@ -176,7 +177,10 @@ EMBED_INLINE CompositorWords light_channel(LightFloats channel, LightFloats diff
                                            LightFloats alpha)
 {
     const LightFloats lit = __builtin_elementwise_min((channel * diffuse) + (alpha * glint), alpha);
-    return __builtin_convertvector(lit + light_splat(0.5f), CompositorWords);
+    const LightFloats lifted = lit + light_splat(0.5f);
+    // a lit channel lies from 0 to 255, and the cast takes its whole part
+    return (CompositorWords){(embed_u32)(embed_i32)lifted[0], (embed_u32)(embed_i32)lifted[1],
+                             (embed_u32)(embed_i32)lifted[2], (embed_u32)(embed_i32)lifted[3]};
 }
 
 // four pixels lit, as light_one lights each of them
@@ -257,7 +261,9 @@ void compositor_light_row(const CompositorLightRowCfg *args)
     {
         const CompositorWords places = {at, at + 1u, at + 2u, at + 3u};
         light_four(&set, args->pixels + at, args->normals + at,
-                   light_splat(args->x) + __builtin_convertvector(places, LightFloats), args->y);
+                   light_splat(args->x) +
+                       (LightFloats){(float)places[0], (float)places[1], (float)places[2], (float)places[3]},
+                   args->y);
     }
 #endif
     for (; at < args->count; at += 1u)
