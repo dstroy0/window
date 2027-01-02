@@ -87,7 +87,7 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
   }
 #endif
   UnityBegin("utils/test/includes/graphics/compositor/test_compositor_capsule/test_compositor_capsule.c");
-  run_test(test_compositor_capsule_checks, "test_compositor_capsule_checks", 327);
+  run_test(test_compositor_capsule_checks, "test_compositor_capsule_checks", 322);
 
   return UNITY_END();
 }

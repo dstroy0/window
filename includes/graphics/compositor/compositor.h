@@ -388,8 +388,10 @@ typedef struct
 //
 // `way` of a sprite holds its matrix in the words 0 to 3. Then come x and y of the place of the top left of its first
 // texel, and the texels that it covers across and down. Each of those four has two words, its low one first. Each
-// number is in 16.16. `way` of a triangle holds x and y of each corner in the words 0 to 5, and the texel across and
-// down of each corner in 16.16 in the words 6 to 11. Each other command holds 0 in each word
+// number is in 16.16.
+//
+// `way` of a triangle holds x and y of each corner in the words 0 to 5. The words 6 to 11 have the
+// texel across and down of each corner, in 16.16. Each other command holds 0 in each word
 typedef struct
 {
     embed_u32 type;
@@ -798,9 +800,8 @@ int compositor_triangle(const CompositorTriangleCfg *args);
 // passes 32767 pixels. It is 0 for a shadow part that a region refuses
 int compositor_capsule(const CompositorCapsuleCfg *args);
 // `count` pixels of the capsule from `from_x`, `from_y` to `to_x`, `to_y` with the radius `radius` into `pixels`. The
-// middle of the first pixel is at x, y, and the next pixels go across. Each pixel is `color` times its share. Each
-// place goes to the nearest 1/65536 of a pixel, and the math from there on is in whole numbers. The two calls give the
-// same pixels
+// middle of the first pixel is at x, y, and the next pixels go across. Each place is in 16.16, and each side of the box
+// of the capsule is 32767 pixels at most. Each pixel is `color` times its share. The two calls give the same pixels
 void compositor_capsule_row(const CompositorCapsuleRowCfg *args);
 void compositor_capsule_row_scalar(const CompositorCapsuleRowCfg *args);
 // The lights over `surface` set to the `count` of `lights`, with the light `ambient` from no place. Each tile of each
@@ -1091,13 +1092,13 @@ struct CompositorCapsuleRowCfg
 {
     embed_u32 *pixels;
     embed_u32 count;
-    float x;
-    float y;
-    float from_x;
-    float from_y;
-    float to_x;
-    float to_y;
-    float radius;
+    embed_i32 x;
+    embed_i32 y;
+    embed_i32 from_x;
+    embed_i32 from_y;
+    embed_i32 to_x;
+    embed_i32 to_y;
+    embed_i32 radius;
     embed_u32 color;
 };
 

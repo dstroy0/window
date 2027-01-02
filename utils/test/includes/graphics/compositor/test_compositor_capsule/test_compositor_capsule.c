@@ -28,18 +28,17 @@ static embed_u32 pixel(embed_u32 x, embed_u32 y)
     return s_pixels[(y * TEST_WIDTH) + x];
 }
 
-// The content layer recorded with the capsule from x0, y0 to x1, y1 with the radius `radius`, all in pixels, then
-// composed. The answer of the record, and the tiles that the end of the record marked in `marked`
-static int capsule_composed(float x0, float y0, float x1, float y1, float radius, embed_u32 *marked)
+// The content layer recorded with the capsule from x0, y0 to x1, y1 with the radius `radius`, all in quarters of
+// a pixel, then composed. The answer of the record, and the tiles that the end of the record marked in `marked`
+static int capsule_composed(int x0, int y0, int x1, int y1, int radius, embed_u32 *marked)
 {
     EMBED_CALL(compositor_compositor_record.begin, CompositorLayerCfg, .compositor = &s_compositor, .surface = 0u,
                .layer = COMPOSITOR_CONTENT);
-    // a place of the check is a few pixels, which 16.16 holds
+    // a quarter of a pixel is 16384 in 16.16, which holds each place of the check
     const int recorded =
         EMBED_CALL(compositor_compositor_record.capsule, CompositorCapsuleCfg, .compositor = &s_compositor,
-                   .surface = 0u, .layer = COMPOSITOR_CONTENT, .x0 = (embed_i32)(x0 * 65536.0f),
-                   .y0 = (embed_i32)(y0 * 65536.0f), .x1 = (embed_i32)(x1 * 65536.0f), .y1 = (embed_i32)(y1 * 65536.0f),
-                   .radius = (embed_i32)(radius * 65536.0f), .color = TEST_RED);
+                   .surface = 0u, .layer = COMPOSITOR_CONTENT, .x0 = x0 * 16384, .y0 = y0 * 16384, .x1 = x1 * 16384,
+                   .y1 = y1 * 16384, .radius = radius * 16384, .color = TEST_RED);
     *marked = EMBED_CALL(compositor_compositor_record.end, CompositorLayerCfg, .compositor = &s_compositor,
                          .surface = 0u, .layer = COMPOSITOR_CONTENT);
     Raster raster = {TEST_WIDTH, TEST_HEIGHT, s_pixels, EMBED_NULL, 0ULL, 0ULL, {0, 0, 0, 0}};
@@ -57,7 +56,7 @@ static embed_u32 red_of(embed_u32 value)
 static void across_checked(void)
 {
     embed_u32 marked = 0u;
-    cli_check(capsule_composed(10.0f, 10.5f, 30.0f, 10.5f, 2.25f, &marked), "a capsule records");
+    cli_check(capsule_composed(40, 42, 120, 42, 9, &marked), "a capsule records");
     cli_check((pixel(20u, 10u) == TEST_RED) && (pixel(20u, 9u) == TEST_RED) && (pixel(20u, 11u) == TEST_RED),
               "the pixels inside the radius take the whole color");
     cli_check((red_of(pixel(20u, 12u)) >= 0xbeu) && (red_of(pixel(20u, 12u)) <= 0xc0u) &&
@@ -65,48 +64,48 @@ static void across_checked(void)
               "a pixel at the edge takes the share of its distance, and a pixel past it takes none");
     cli_check((pixel(8u, 10u) == TEST_RED) && (red_of(pixel(7u, 10u)) != 0u) && (red_of(pixel(6u, 10u)) == 0u),
               "the round end reaches the radius past the end of the line");
-    cli_check(capsule_composed(10.0f, 10.5f, 30.0f, 10.5f, 2.25f, &marked) && (marked == 0u),
-              "the same capsule again marks no tile");
+    cli_check(capsule_composed(40, 42, 120, 42, 9, &marked) && (marked == 0u), "the same capsule again marks no tile");
 }
 
 static void disc_checked(void)
 {
     embed_u32 marked = 0u;
-    cli_check(capsule_composed(80.5f, 40.5f, 80.5f, 40.5f, 3.0f, &marked) && (marked != 0u) &&
-                  (pixel(80u, 40u) == TEST_RED) && (pixel(82u, 40u) == TEST_RED) &&
-                  (red_of(pixel(83u, 40u)) >= 0x7fu) && (red_of(pixel(83u, 40u)) <= 0x80u) &&
-                  (red_of(pixel(84u, 40u)) == 0u),
+    cli_check(capsule_composed(322, 162, 322, 162, 12, &marked) && (marked != 0u) && (pixel(80u, 40u) == TEST_RED) &&
+                  (pixel(82u, 40u) == TEST_RED) && (red_of(pixel(83u, 40u)) >= 0x7fu) &&
+                  (red_of(pixel(83u, 40u)) <= 0x80u) && (red_of(pixel(84u, 40u)) == 0u),
               "a line of no length is a disc, and a capsule that moves marks its tiles");
 }
 
 static void slant_checked(void)
 {
     embed_u32 marked = 0u;
-    (void)capsule_composed(60.5f, 10.5f, 40.5f, 30.5f, 1.0f, &marked);
+    (void)capsule_composed(242, 42, 162, 122, 4, &marked);
     cli_check((pixel(60u, 10u) == TEST_RED) && (pixel(40u, 30u) == TEST_RED) && (pixel(50u, 20u) == TEST_RED) &&
                   (red_of(pixel(40u, 10u)) == 0u) && (red_of(pixel(60u, 30u)) == 0u),
               "a line down to the left goes from its top end at the right");
-    (void)capsule_composed(40.5f, 10.5f, 60.5f, 30.5f, 1.0f, &marked);
+    (void)capsule_composed(162, 42, 242, 122, 4, &marked);
     cli_check((pixel(40u, 10u) == TEST_RED) && (pixel(60u, 30u) == TEST_RED) && (red_of(pixel(60u, 10u)) == 0u),
               "a line down to the right goes from its top end at the left");
 }
 
 static void rows_checked(void)
 {
-    static const float s_ends[3][5] = {
-        {1.25f, 3.5f, 30.75f, 9.0f, 2.5f}, {12.0f, 0.0f, 12.0f, 0.0f, 4.0f}, {33.0f, -6.0f, 2.0f, 7.25f, 0.75f}};
+    // the two ends and the radius in quarters of a pixel
+    static const int s_ends[3][5] = {{5, 14, 123, 36, 10}, {48, 0, 48, 0, 16}, {132, -24, 8, 29, 3}};
     int same = 1;
     for (embed_u32 at = 0u; at < 3u; at += 1u)
     {
         for (embed_u32 row = 0u; row < 8u; row += 1u)
         {
-            const float y = (float)row + 0.5f;
+            const embed_i32 y = ((embed_i32)row * 65536) + 32768;
             EMBED_CALL(compositor_capsule_table.row, CompositorCapsuleRowCfg, .pixels = s_row, .count = TEST_ROW,
-                       .x = 0.5f, .y = y, .from_x = s_ends[at][0], .from_y = s_ends[at][1], .to_x = s_ends[at][2],
-                       .to_y = s_ends[at][3], .radius = s_ends[at][4], .color = TEST_RED);
+                       .x = 32768, .y = y, .from_x = s_ends[at][0] * 16384, .from_y = s_ends[at][1] * 16384,
+                       .to_x = s_ends[at][2] * 16384, .to_y = s_ends[at][3] * 16384, .radius = s_ends[at][4] * 16384,
+                       .color = TEST_RED);
             EMBED_CALL(compositor_capsule_table.row_scalar, CompositorCapsuleRowCfg, .pixels = s_row_scalar,
-                       .count = TEST_ROW, .x = 0.5f, .y = y, .from_x = s_ends[at][0], .from_y = s_ends[at][1],
-                       .to_x = s_ends[at][2], .to_y = s_ends[at][3], .radius = s_ends[at][4], .color = TEST_RED);
+                       .count = TEST_ROW, .x = 32768, .y = y, .from_x = s_ends[at][0] * 16384,
+                       .from_y = s_ends[at][1] * 16384, .to_x = s_ends[at][2] * 16384, .to_y = s_ends[at][3] * 16384,
+                       .radius = s_ends[at][4] * 16384, .color = TEST_RED);
             for (embed_u32 place = 0u; place < TEST_ROW; place += 1u)
             {
                 same &= (s_row[place] == s_row_scalar[place]);
@@ -156,7 +155,7 @@ static void shares_checked(void)
     unsigned int between = 0u;
     for (unsigned int at = 0u; at < 400u; at += 1u)
     {
-        // each place is a multiple of 1/4096 of a pixel inside 64 pixels, which a float holds
+        // each place is a multiple of 1/4096 of a pixel inside 64 pixels
         int place[5];
         for (unsigned int part = 0u; part < 4u; part += 1u)
         {
@@ -170,10 +169,9 @@ static void shares_checked(void)
             place[3] = place[1];
         }
         const int row = drawn(&state, 64u);
-        EMBED_CALL(compositor_capsule_table.row, CompositorCapsuleRowCfg, .pixels = s_row, .count = TEST_ROW, .x = 0.5f,
-                   .y = (float)row + 0.5f, .from_x = (float)place[0] / 65536.0f, .from_y = (float)place[1] / 65536.0f,
-                   .to_x = (float)place[2] / 65536.0f, .to_y = (float)place[3] / 65536.0f,
-                   .radius = (float)place[4] / 65536.0f, .color = TEST_RED);
+        EMBED_CALL(compositor_capsule_table.row, CompositorCapsuleRowCfg, .pixels = s_row, .count = TEST_ROW,
+                   .x = 32768, .y = ((embed_i32)row * 65536) + 32768, .from_x = place[0], .from_y = place[1],
+                   .to_x = place[2], .to_y = place[3], .radius = place[4], .color = TEST_RED);
         for (unsigned int column = 0u; column < TEST_ROW; column += 1u)
         {
             const long long x = ((long long)column * 65536LL) + 32768LL - place[0];
@@ -201,7 +199,7 @@ static void long_shares_checked(void)
     unsigned int between = 0u;
     for (unsigned int at = 0u; at < 6000u; at += 1u)
     {
-        // Each place is a multiple of 1/256 of a pixel below 8192, which a float holds. A pixel has 65536 units
+        // Each place is a multiple of 1/256 of a pixel below 8192. A pixel has 65536 units
         const int from_x = drawn(&state, 8192u * 256u);
         const int from_y = drawn(&state, 8192u * 256u);
         const int to_x = ((at % 5u) == 0u) ? from_x : drawn(&state, 8192u * 256u);
@@ -217,9 +215,9 @@ static void long_shares_checked(void)
         const int first = (near_x / 256) - ((int)TEST_ROW / 2);
         const int row = near_y / 256;
         EMBED_CALL(compositor_capsule_table.row, CompositorCapsuleRowCfg, .pixels = s_row, .count = TEST_ROW,
-                   .x = (float)first + 0.5f, .y = (float)row + 0.5f, .from_x = (float)from_x / 256.0f,
-                   .from_y = (float)from_y / 256.0f, .to_x = (float)to_x / 256.0f, .to_y = (float)to_y / 256.0f,
-                   .radius = (float)radius / 256.0f, .color = TEST_RED);
+                   .x = (first * 65536) + 32768, .y = ((embed_i32)row * 65536) + 32768, .from_x = from_x * 256,
+                   .from_y = from_y * 256, .to_x = to_x * 256, .to_y = to_y * 256, .radius = radius * 256,
+                   .color = TEST_RED);
         for (unsigned int column = 0u; column < TEST_ROW; column += 1u)
         {
             const long long x = ((((long long)first + column) * 256LL) + 128LL - from_x) * 256LL;
@@ -261,13 +259,13 @@ static void drawn_checked(void)
                    .layer = COMPOSITOR_CONTENT);
         for (unsigned int at = 0u; at < 24u; at += 1u)
         {
-            // each place is a multiple of 1/16 of a pixel, which a float holds
-            float place[4];
+            // each place is a multiple of 1/16 of a pixel, which is 4096 in 16.16
+            embed_i32 place[4];
             for (unsigned int part = 0u; part < 4u; part += 1u)
             {
-                place[part] = ((float)drawn(&state, ((part % 2u) == 0u) ? 2400u : 1400u) / 16.0f) - 10.0f;
+                place[part] = (drawn(&state, ((part % 2u) == 0u) ? 2400u : 1400u) - 160) * 4096;
             }
-            const float radius = (float)drawn(&state, 260u) / 16.0f;
+            const embed_i32 radius = drawn(&state, 260u) * 4096;
             const embed_u32 alpha = ((at % 3u) == 0u) ? (embed_u32)drawn(&state, 256u) : 255u;
             const embed_u32 share = alpha + (alpha >> 7u);
             const embed_u32 color =
@@ -275,15 +273,13 @@ static void drawn_checked(void)
                                        ((embed_u32)drawn(&state, 256u) << 8u) | (embed_u32)drawn(&state, 256u),
                                    share);
             (void)EMBED_CALL(compositor_compositor_record.capsule, CompositorCapsuleCfg, .compositor = &s_compositor,
-                             .surface = 0u, .layer = COMPOSITOR_CONTENT, .x0 = (embed_i32)(place[0] * 65536.0f),
-                             .y0 = (embed_i32)(place[1] * 65536.0f), .x1 = (embed_i32)(place[2] * 65536.0f),
-                             .y1 = (embed_i32)(place[3] * 65536.0f), .radius = (embed_i32)(radius * 65536.0f),
-                             .color = color);
+                             .surface = 0u, .layer = COMPOSITOR_CONTENT, .x0 = place[0], .y0 = place[1], .x1 = place[2],
+                             .y1 = place[3], .radius = radius, .color = color);
             for (unsigned int row = 0u; row < TEST_HEIGHT; row += 1u)
             {
                 static embed_u32 scalar[TEST_WIDTH];
                 EMBED_CALL(compositor_capsule_table.row_scalar, CompositorCapsuleRowCfg, .pixels = scalar,
-                           .count = TEST_WIDTH, .x = 0.5f, .y = (float)row + 0.5f, .from_x = place[0],
+                           .count = TEST_WIDTH, .x = 32768, .y = ((embed_i32)row * 65536) + 32768, .from_x = place[0],
                            .from_y = place[1], .to_x = place[2], .to_y = place[3], .radius = radius, .color = color);
                 for (unsigned int column = 0u; column < TEST_WIDTH; column += 1u)
                 {
@@ -308,11 +304,10 @@ static void drawn_checked(void)
 static void refusals_checked(void)
 {
     embed_u32 marked = 0u;
-    cli_check(!capsule_composed(10.0f, 10.0f, 20.0f, 10.0f, -1.0f, &marked) &&
-                  !capsule_composed(10.0f, 10.0f, 32767.0f, 10.0f, 1.0f, &marked),
+    cli_check(!capsule_composed(40, 40, 80, 40, -4, &marked) && !capsule_composed(40, 40, 131068, 40, 4, &marked),
               "a radius below 0 or a place past 32767 pixels records nothing");
-    cli_check(!capsule_composed(-20000.0f, 10.0f, 20000.0f, 10.0f, 1.0f, &marked) &&
-                  !capsule_composed(10.0f, -20000.0f, 10.0f, 20000.0f, 1.0f, &marked),
+    cli_check(!capsule_composed(-80000, 40, 80000, 40, 4, &marked) &&
+                  !capsule_composed(40, -80000, 40, 80000, 4, &marked),
               "a box with a side past 32767 pixels records nothing");
 }
 
