@@ -136,6 +136,25 @@ static embed_u64 sprite_wide_quotient(SpriteWide part, embed_i64 whole, embed_u6
     return below ? (0ULL - quotient.low) : quotient.low;
 }
 
+// the words of `way` of a command where the place, the reach and the texels begin (compositor.h)
+#define SPRITE_WAY_PLACE 4u
+#define SPRITE_WAY_REACH 8u
+#define TRIANGLE_WAY_TEXEL 6u
+
+// the number of 64 bits `value` in the two words at `word`, its low one first
+static void sprite_word_put(embed_u32 *word, embed_i64 value)
+{
+    // each cast takes the bits of a half
+    word[0] = (embed_u32)((embed_u64)value & 0xffffffffULL);
+    word[1] = (embed_u32)((embed_u64)value >> 32u);
+}
+
+// the number of 64 bits in the two words at `word`
+static embed_i64 sprite_word(const embed_u32 *word)
+{
+    return (embed_i64)(((embed_u64)word[1] << 32u) | word[0]);
+}
+
 int compositor_sprite(const CompositorSpriteCfg *args)
 {
     if ((args->image >= COMPOSITOR_IMAGES) || (args->compositor->image[args->image].pixels == EMBED_NULL) ||
@@ -183,7 +202,7 @@ int compositor_sprite(const CompositorSpriteCfg *args)
     const embed_i32 y = sprite_place(top);
     // The places and the sides of the source fit 16 bits, and so does a handle of the normals plus 1. The mode, the
     // shadow role, the cutoff and the caster layers each fit a byte, and a number of the matrix fits an int
-    const CompositorCommand command = {
+    CompositorCommand command = {
         .type = COMPOSITOR_SPRITE,
         .color = args->light,
         .x = x,
@@ -205,9 +224,16 @@ int compositor_sprite(const CompositorSpriteCfg *args)
         .caster_layers = (embed_u8)args->caster_layers,
         .source_width = (embed_u16)args->width,
         .source_height = (embed_u16)args->height,
-        .way.sprite = {{args->x, args->y},
-                       {args->reach_x, args->reach_y},
-                       {(embed_i32)matrix[0], (embed_i32)matrix[1], (embed_i32)matrix[2], (embed_i32)matrix[3]}}};
+    };
+    for (unsigned int at = 0u; at < 4u; at += 1u)
+    {
+        // a number of the matrix has 32 bits, and the cast keeps them
+        command.way[at] = (embed_u32)(embed_i32)matrix[at];
+    }
+    sprite_word_put(&command.way[SPRITE_WAY_PLACE], args->x);
+    sprite_word_put(&command.way[SPRITE_WAY_PLACE + 2u], args->y);
+    sprite_word_put(&command.way[SPRITE_WAY_REACH], args->reach_x);
+    sprite_word_put(&command.way[SPRITE_WAY_REACH + 2u], args->reach_y);
     return compositor_record(args->compositor, args->surface, args->layer, &command);
 }
 
@@ -294,14 +320,16 @@ int compositor_triangle(const CompositorTriangleCfg *args)
                                  .caster_layers = (embed_u8)args->caster_layers,
                                  .source_width = (embed_u16)args->width,
                                  .source_height = (embed_u16)args->height};
-    CompositorTriangleWay *const way = &command.way.triangle;
     for (unsigned int at = 0u; at < 3u; at += 1u)
     {
-        // a corner lies inside TRIANGLE_FURTHEST, and its way from the box fits an int in steps
-        way->corner[2u * at] = (embed_i32)(corner[order[at]].x - ((embed_i64)left * COMPOSITOR_CORNER_STEPS));
-        way->corner[(2u * at) + 1u] = (embed_i32)(corner[order[at]].y - ((embed_i64)top * COMPOSITOR_CORNER_STEPS));
-        way->texel[2u * at] = args->texels[order[at]][0];
-        way->texel[(2u * at) + 1u] = args->texels[order[at]][1];
+        // A corner lies inside TRIANGLE_FURTHEST, and its way from the box fits an int in steps. Each cast to a word
+        // keeps its bits
+        const embed_i32 across = (embed_i32)(corner[order[at]].x - ((embed_i64)left * COMPOSITOR_CORNER_STEPS));
+        const embed_i32 down = (embed_i32)(corner[order[at]].y - ((embed_i64)top * COMPOSITOR_CORNER_STEPS));
+        command.way[2u * at] = (embed_u32)across;
+        command.way[(2u * at) + 1u] = (embed_u32)down;
+        command.way[TRIANGLE_WAY_TEXEL + (2u * at)] = (embed_u32)args->texels[order[at]][0];
+        command.way[TRIANGLE_WAY_TEXEL + (2u * at) + 1u] = (embed_u32)args->texels[order[at]][1];
     }
     return compositor_record(args->compositor, args->surface, args->layer, &command);
 }
@@ -315,11 +343,12 @@ static void triangle_run_cut(const CompositorCommand *command, embed_i32 row, em
     embed_i64 span[2] = {(embed_i64)*left - first, (embed_i64)*past - first - 1};
     for (unsigned int at = 0u; at < 3u; at += 1u)
     {
-        const embed_i32 *const one = &command->way.triangle.corner[2u * at];
-        const embed_i32 *const other = &command->way.triangle.corner[2u * ((at == 2u) ? 0u : (at + 1u))];
-        const CompositorSide side =
-            compositor_side(&(CompositorCorner){one[0], one[1]}, &(CompositorCorner){other[0], other[1]},
-                            COMPOSITOR_CORNER_HALF, middle);
+        // each word has the bits of an int
+        const embed_u32 *const one = &command->way[2u * at];
+        const embed_u32 *const other = &command->way[2u * ((at == 2u) ? 0u : (at + 1u))];
+        const CompositorSide side = compositor_side(&(CompositorCorner){(embed_i32)one[0], (embed_i32)one[1]},
+                                                    &(CompositorCorner){(embed_i32)other[0], (embed_i32)other[1]},
+                                                    COMPOSITOR_CORNER_HALF, middle);
         compositor_side_cut(&side, span);
     }
     const int some = span[1] >= span[0];
@@ -352,8 +381,9 @@ typedef struct
 // sign that the four numbers take
 static void sprite_walk_matrix(const CompositorCommand *command, SpriteWalk *walk)
 {
-    const CompositorSpriteWay *const way = &command->way.sprite;
-    const embed_i64 matrix[4] = {way->matrix[0], way->matrix[1], way->matrix[2], way->matrix[3]};
+    // each of the first four words has the bits of an int
+    const embed_i64 matrix[4] = {(embed_i32)command->way[0], (embed_i32)command->way[1], (embed_i32)command->way[2],
+                                 (embed_i32)command->way[3]};
     const embed_i64 turn = (matrix[0] * matrix[3]) - (matrix[1] * matrix[2]);
     const embed_i64 sign = (turn < 0) ? -1 : 1;
     walk->whole = turn * sign;
@@ -361,8 +391,10 @@ static void sprite_walk_matrix(const CompositorCommand *command, SpriteWalk *wal
     walk->down[0] = -matrix[1] * sign;
     walk->across[1] = -matrix[2] * sign;
     walk->down[1] = matrix[0] * sign;
-    walk->first[0] = ((embed_i64)COMPOSITOR_PIXEL(command->x) * 65536LL) + 32768LL - way->place[0];
-    walk->first[1] = ((embed_i64)COMPOSITOR_PIXEL(command->y) * 65536LL) + 32768LL - way->place[1];
+    walk->first[0] =
+        ((embed_i64)COMPOSITOR_PIXEL(command->x) * 65536LL) + 32768LL - sprite_word(&command->way[SPRITE_WAY_PLACE]);
+    walk->first[1] = ((embed_i64)COMPOSITOR_PIXEL(command->y) * 65536LL) + 32768LL -
+                     sprite_word(&command->way[SPRITE_WAY_PLACE + 2u]);
     for (unsigned int axis = 0u; axis < 2u; axis += 1u)
     {
         const SpriteWide from = sprite_wide_sum(sprite_wide(walk->across[axis], walk->first[0]),
@@ -374,7 +406,8 @@ static void sprite_walk_matrix(const CompositorCommand *command, SpriteWalk *wal
         walk->below[axis] = sprite_wide_quotient(sprite_wide(walk->down[axis], 1LL << (SPRITE_TEXEL_SHIFT + 16u)),
                                                  walk->whole, EMBED_NULL);
         // a reach is above 0 and SPRITE_TEXELS at most, and its texels fit an int
-        walk->last[axis] = (embed_i32)((way->reach[axis] + 65535LL) >> 16u) - 1;
+        walk->last[axis] =
+            (embed_i32)((sprite_word(&command->way[SPRITE_WAY_REACH + (2u * axis)]) + 65535LL) >> 16u) - 1;
     }
 }
 
@@ -382,24 +415,31 @@ static void sprite_walk_matrix(const CompositorCommand *command, SpriteWalk *wal
 // to its texel. Its corners go round so that the area is above 0
 static void sprite_walk_corners(const CompositorCommand *command, SpriteWalk *walk)
 {
-    const CompositorTriangleWay *const way = &command->way.triangle;
-    const embed_i64 side[4] = {(embed_i64)way->corner[2] - way->corner[0], (embed_i64)way->corner[4] - way->corner[0],
-                               (embed_i64)way->corner[3] - way->corner[1], (embed_i64)way->corner[5] - way->corner[1]};
+    // each word has the bits of an int
+    embed_i64 corner[6];
+    embed_i64 texel[6];
+    for (unsigned int at = 0u; at < 6u; at += 1u)
+    {
+        corner[at] = (embed_i32)command->way[at];
+        texel[at] = (embed_i32)command->way[TRIANGLE_WAY_TEXEL + at];
+    }
+    const embed_i64 side[4] = {corner[2] - corner[0], corner[4] - corner[0], corner[3] - corner[1],
+                               corner[5] - corner[1]};
     walk->whole = (side[0] * side[3]) - (side[1] * side[2]);
-    walk->first[0] = COMPOSITOR_CORNER_HALF - way->corner[0];
-    walk->first[1] = COMPOSITOR_CORNER_HALF - way->corner[1];
+    walk->first[0] = COMPOSITOR_CORNER_HALF - corner[0];
+    walk->first[1] = COMPOSITOR_CORNER_HALF - corner[1];
     for (unsigned int axis = 0u; axis < 2u; axis += 1u)
     {
         // a way on the image has 33 bits and a side has 31, and the difference of two products fits 64 bits
-        const embed_i64 one = (embed_i64)way->texel[2u + axis] - way->texel[axis];
-        const embed_i64 two = (embed_i64)way->texel[4u + axis] - way->texel[axis];
+        const embed_i64 one = texel[2u + axis] - texel[axis];
+        const embed_i64 two = texel[4u + axis] - texel[axis];
         walk->across[axis] = (one * side[3]) - (two * side[2]);
         walk->down[axis] = (two * side[0]) - (one * side[1]);
         const SpriteWide from = sprite_wide_sum(sprite_wide(walk->across[axis], walk->first[0]),
                                                 sprite_wide(walk->down[axis], walk->first[1]));
         // a texel of the record is in 16.16, and a pixel is 2^8 steps
         walk->from[axis] =
-            ((embed_u64)(embed_i64)way->texel[axis] << (SPRITE_TEXEL_SHIFT - 16u)) +
+            ((embed_u64)texel[axis] << (SPRITE_TEXEL_SHIFT - 16u)) +
             sprite_wide_quotient(sprite_wide_raised(from, SPRITE_TEXEL_SHIFT - 16u), walk->whole, EMBED_NULL);
         walk->right[axis] = sprite_wide_quotient(sprite_wide(walk->across[axis], 1LL << (SPRITE_TEXEL_SHIFT - 8u)),
                                                  walk->whole, EMBED_NULL);
@@ -426,18 +466,25 @@ void compositor_sprite_columns(const CompositorCommand *command, embed_i64 colum
 {
     if (command->type != COMPOSITOR_TRIANGLE)
     {
-        const embed_i32 *const matrix = command->way.sprite.matrix;
-        column[0] = matrix[0];
-        column[1] = matrix[2];
-        column[2] = matrix[1];
-        column[3] = matrix[3];
+        // each of the first four words has the bits of an int
+        column[0] = (embed_i32)command->way[0];
+        column[1] = (embed_i32)command->way[2];
+        column[2] = (embed_i32)command->way[1];
+        column[3] = (embed_i32)command->way[3];
         return;
     }
-    const CompositorTriangleWay *const way = &command->way.triangle;
-    const embed_i64 side[4] = {(embed_i64)way->corner[2] - way->corner[0], (embed_i64)way->corner[4] - way->corner[0],
-                               (embed_i64)way->corner[3] - way->corner[1], (embed_i64)way->corner[5] - way->corner[1]};
-    const embed_i64 one[2] = {(embed_i64)way->texel[2] - way->texel[0], (embed_i64)way->texel[3] - way->texel[1]};
-    const embed_i64 two[2] = {(embed_i64)way->texel[4] - way->texel[0], (embed_i64)way->texel[5] - way->texel[1]};
+    // each word has the bits of an int
+    embed_i64 corner[6];
+    embed_i64 texel[6];
+    for (unsigned int at = 0u; at < 6u; at += 1u)
+    {
+        corner[at] = (embed_i32)command->way[at];
+        texel[at] = (embed_i32)command->way[TRIANGLE_WAY_TEXEL + at];
+    }
+    const embed_i64 side[4] = {corner[2] - corner[0], corner[4] - corner[0], corner[3] - corner[1],
+                               corner[5] - corner[1]};
+    const embed_i64 one[2] = {texel[2] - texel[0], texel[3] - texel[1]};
+    const embed_i64 two[2] = {texel[4] - texel[0], texel[5] - texel[1]};
     // the texels of a side lie inside 2^31, and the turn of the texels fits 63 bits
     const embed_i64 turn = (one[0] * two[1]) - (one[1] * two[0]);
     const embed_i64 sign = (turn == 0) ? 0 : ((turn < 0) ? -1 : 1);
@@ -565,7 +612,7 @@ static void sprite_run_cut(const SpriteRow *line, unsigned int axis, embed_i32 *
     const SpriteWide weight = sprite_wide_sum(sprite_wide(walk->across[axis], walk->first[0]),
                                               sprite_wide(walk->down[axis], walk->first[1] + (rows * 65536LL)));
     const SpriteWide none = {0ULL, 0ULL};
-    const SpriteWide reach = sprite_wide(walk->whole, command->way.sprite.reach[axis]);
+    const SpriteWide reach = sprite_wide(walk->whole, sprite_word(&command->way[SPRITE_WAY_REACH + (2u * axis)]));
     const SpriteWide raised = sprite_wide_raised(weight, 16u);
     // a number of the matrix has 32 bits, and its step has 64
     const embed_i64 step = walk->across[axis];

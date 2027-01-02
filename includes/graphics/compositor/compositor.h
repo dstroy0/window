@@ -386,31 +386,10 @@ typedef struct
 // shadows, a code of COMPOSITOR_SHADOW_*. `cutoff` is the least alpha of the stencil of an unshadowed command, from 0
 // to 255. `caster_layers` holds the bits of the layers whose planes the command goes into, 0 for its own layer alone
 //
-// The ways of a sprite. They are the place on the surface of the top left of its first texel, the texels that it
-// covers, and its matrix. Each number is in 16.16
-typedef struct
-{
-    embed_i64 place[2];
-    embed_i64 reach[2];
-    embed_i32 matrix[4];
-} CompositorSpriteWay;
-
-// The ways of a triangle: the x and y of each corner, and then the texel across and down of each corner in 16.16
-typedef struct
-{
-    embed_i32 corner[6];
-    embed_i32 texel[6];
-} CompositorTriangleWay;
-
-// the ways of a sprite or of a triangle, and their words for a compare. Each other command holds 0 in each word
-typedef union {
-    embed_u32 word[12];
-    CompositorSpriteWay sprite;
-    CompositorTriangleWay triangle;
-} CompositorWay;
-_Static_assert(EMBED_SIZEOF(CompositorWay) == 48u, "the words of a way are all of it");
-
-// a command, as the comment above gives its fields
+// `way` of a sprite holds its matrix in the words 0 to 3. Then come x and y of the place of the top left of its first
+// texel, and the texels that it covers across and down. Each of those four has two words, its low one first. Each
+// number is in 16.16. `way` of a triangle holds x and y of each corner in the words 0 to 5, and the texel across and
+// down of each corner in 16.16 in the words 6 to 11. Each other command holds 0 in each word
 typedef struct
 {
     embed_u32 type;
@@ -440,7 +419,7 @@ typedef struct
     embed_u8 caster_layers;
     embed_u16 source_width;
     embed_u16 source_height;
-    CompositorWay way;
+    embed_u32 way[12];
 } CompositorCommand;
 _Static_assert(EMBED_SIZEOF(CompositorCommand) == 120u, "a command is 120 bytes on every target, with no padding");
 

@@ -612,8 +612,8 @@ EMBED_INLINE int compositor_same(const CompositorCtx *args)
            (one->rendering == other->rendering) && (one->shadow == other->shadow) && (one->unlit == other->unlit) &&
            (one->cutoff == other->cutoff) && (one->caster_layers == other->caster_layers) &&
            (one->source_width == other->source_width) && (one->source_height == other->source_height) &&
-           (EMBED_CALL(memor.cmp, MemoriaCfg, .src = one->way.word, .other = other->way.word,
-                       .bytes = EMBED_SIZEOF(one->way.word)) == 0);
+           (EMBED_CALL(memor.cmp, MemoriaCfg, .src = one->way, .other = other->way, .bytes = EMBED_SIZEOF(one->way)) ==
+            0);
 }
 
 // How many bits of `bits` are 1, `words` words of them. Each word adds its pairs, nibbles and bytes in place. A program
