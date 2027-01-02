@@ -1,5 +1,5 @@
 // window - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
-// SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
+// SPDX-License-Identifier: AGPL-TEST_FIXED(3)-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // test_compositor_sprite.c: the check of the sprite of the compositor, the rectangle of an image through a matrix. A
 // scale repeats each texel, a turn moves the first texel, and a mirror puts the last texel first. A sprite with no
 // scale and no turn gives the pixels of a region. A reach past the rectangle repeats it, and the linear filter blends
@@ -19,6 +19,8 @@
 #define TEST_WIDTH 128u
 #define TEST_HEIGHT 64u
 #define TEST_GROUND 0xff101010u
+// a whole number of pixels or of texels in 16.16
+#define TEST_FIXED(whole_) ((embed_i64)(whole_) * 65536LL)
 #define TEST_RED 0xffff0000u
 #define TEST_GREEN 0xff00ff00u
 #define TEST_BLUE 0xff0000ffu
@@ -90,9 +92,10 @@ static int sprite_composed(const CompositorSpriteCfg *sprite, embed_u32 *marked)
     return recorded;
 }
 
-// the whole rectangle of the colors at x, y through the matrix of the four numbers, with the nearest filter
-static CompositorSpriteCfg colors_sprite(double x, double y, double across_x, double down_x, double across_y,
-                                         double down_y)
+// The whole rectangle of the colors at x, y through the matrix of the four numbers, with the nearest filter. Each
+// number is in 16.16
+static CompositorSpriteCfg colors_sprite(embed_i64 x, embed_i64 y, embed_i64 across_x, embed_i64 down_x,
+                                         embed_i64 across_y, embed_i64 down_y)
 {
     return (CompositorSpriteCfg){.compositor = &s_compositor,
                                  .surface = 0u,
@@ -100,8 +103,8 @@ static CompositorSpriteCfg colors_sprite(double x, double y, double across_x, do
                                  .x = x,
                                  .y = y,
                                  .matrix = {across_x, down_x, across_y, down_y},
-                                 .reach_x = 4.0,
-                                 .reach_y = 2.0,
+                                 .reach_x = TEST_FIXED(4),
+                                 .reach_y = TEST_FIXED(2),
                                  .image = TEST_COLORS,
                                  .width = 4u,
                                  .height = 2u,
@@ -137,22 +140,25 @@ static int region_composed(embed_u32 image, embed_i32 x, embed_i32 y, embed_u32 
 static void matrix_checked(void)
 {
     embed_u32 marked = 0u;
-    const CompositorSpriteCfg scaled = colors_sprite(30.0, 10.0, 2.0, 0.0, 0.0, 2.0);
+    const CompositorSpriteCfg scaled =
+        colors_sprite(TEST_FIXED(30), TEST_FIXED(10), TEST_FIXED(2), 0, 0, TEST_FIXED(2));
     cli_check(sprite_composed(&scaled, &marked) && (pixel(30u, 10u) == TEST_RED) && (pixel(31u, 11u) == TEST_RED) &&
                   (pixel(32u, 10u) == TEST_GREEN) && (pixel(37u, 13u) == TEST_MAGENTA) &&
                   (pixel(38u, 10u) == TEST_GROUND) && (pixel(30u, 14u) == TEST_GROUND),
               "a scale of 2 gives each texel two pixels across and down");
-    const CompositorSpriteCfg turned = colors_sprite(10.0, 20.0, 0.0, 1.0, -1.0, 0.0);
+    const CompositorSpriteCfg turned =
+        colors_sprite(TEST_FIXED(10), TEST_FIXED(20), 0, TEST_FIXED(1), TEST_FIXED(-1), 0);
     cli_check(sprite_composed(&turned, &marked) && (pixel(10u, 19u) == TEST_RED) && (pixel(10u, 16u) == TEST_WHITE) &&
                   (pixel(11u, 19u) == TEST_BLACK) && (pixel(12u, 19u) == TEST_GROUND) &&
                   (pixel(10u, 20u) == TEST_GROUND),
               "a quarter turn puts the first texel at the bottom and the last at the top");
-    const CompositorSpriteCfg mirrored = colors_sprite(50.0, 10.0, -1.0, 0.0, 0.0, 1.0);
+    const CompositorSpriteCfg mirrored =
+        colors_sprite(TEST_FIXED(50), TEST_FIXED(10), TEST_FIXED(-1), 0, 0, TEST_FIXED(1));
     cli_check(sprite_composed(&mirrored, &marked) && (pixel(49u, 10u) == TEST_RED) && (pixel(46u, 10u) == TEST_WHITE) &&
                   (pixel(50u, 10u) == TEST_GROUND) && (pixel(45u, 10u) == TEST_GROUND),
               "a scale of -1 across puts the last texel first");
     const int region = region_composed(TEST_COLORS, 62, 10, 0u, 0, 0);
-    const CompositorSpriteCfg plain = colors_sprite(62.0, 10.0, 1.0, 0.0, 0.0, 1.0);
+    const CompositorSpriteCfg plain = colors_sprite(TEST_FIXED(62), TEST_FIXED(10), TEST_FIXED(1), 0, 0, TEST_FIXED(1));
     cli_check(region && sprite_composed(&plain, &marked) && pixels_same(s_region),
               "a sprite with no scale and no turn gives the pixels of a region, over two tiles");
 }
@@ -160,17 +166,17 @@ static void matrix_checked(void)
 static void reach_checked(void)
 {
     embed_u32 marked = 0u;
-    CompositorSpriteCfg repeated = colors_sprite(70.0, 10.0, 1.0, 0.0, 0.0, 1.0);
-    repeated.reach_x = 10.0;
+    CompositorSpriteCfg repeated = colors_sprite(TEST_FIXED(70), TEST_FIXED(10), TEST_FIXED(1), 0, 0, TEST_FIXED(1));
+    repeated.reach_x = TEST_FIXED(10);
     cli_check(sprite_composed(&repeated, &marked) && (pixel(74u, 10u) == TEST_RED) && (pixel(79u, 10u) == TEST_GREEN) &&
                   (pixel(80u, 10u) == TEST_GROUND),
               "a reach past the rectangle repeats it, and it ends at the reach");
-    CompositorSpriteCfg filtered = colors_sprite(20.0, 40.0, 4.0, 0.0, 0.0, 1.0);
+    CompositorSpriteCfg filtered = colors_sprite(TEST_FIXED(20), TEST_FIXED(40), TEST_FIXED(4), 0, 0, TEST_FIXED(1));
     filtered.image = TEST_PAIR;
     filtered.width = 2u;
     filtered.height = 1u;
-    filtered.reach_x = 2.0;
-    filtered.reach_y = 1.0;
+    filtered.reach_x = TEST_FIXED(2);
+    filtered.reach_y = TEST_FIXED(1);
     filtered.filter = COMPOSITOR_FILTER_LINEAR;
     cli_check(sprite_composed(&filtered, &marked) && (pixel(20u, 40u) == TEST_WHITE) &&
                   (pixel(23u, 40u) == 0xff9f9f9fu) && (pixel(27u, 40u) == TEST_BLACK),
@@ -185,13 +191,14 @@ static void reach_checked(void)
 static void changes_checked(void)
 {
     embed_u32 marked = 0u;
-    CompositorSpriteCfg sprite = colors_sprite(10.0, 10.0, 1.0, 0.0, 0.0, 1.0);
+    CompositorSpriteCfg sprite = colors_sprite(TEST_FIXED(10), TEST_FIXED(10), TEST_FIXED(1), 0, 0, TEST_FIXED(1));
     (void)sprite_composed(&sprite, &marked);
     cli_check(sprite_composed(&sprite, &marked) && (marked == 0u), "the same sprite again marks no tile");
-    sprite.matrix[0] = 1.5;
+    sprite.matrix[0] = TEST_FIXED(3) / 2;
     cli_check(sprite_composed(&sprite, &marked) && (marked != 0u), "one number of the matrix that changes marks tiles");
-    const CompositorSpriteCfg plain = colors_sprite(10.0, 10.0, 1.0, 0.0, 0.0, 1.0);
-    const CompositorSpriteCfg mirrored = colors_sprite(14.0, 10.0, -1.0, 0.0, 0.0, 1.0);
+    const CompositorSpriteCfg plain = colors_sprite(TEST_FIXED(10), TEST_FIXED(10), TEST_FIXED(1), 0, 0, TEST_FIXED(1));
+    const CompositorSpriteCfg mirrored =
+        colors_sprite(TEST_FIXED(14), TEST_FIXED(10), TEST_FIXED(-1), 0, 0, TEST_FIXED(1));
     (void)sprite_composed(&plain, &marked);
     cli_check(sprite_composed(&mirrored, &marked) && (marked != 0u) && (pixel(10u, 10u) == TEST_WHITE),
               "a mirror inside the same box marks the tile");
@@ -207,29 +214,59 @@ static void changes_checked(void)
               "a lower rectangle inside the same box marks the tile");
 }
 
+// Two triangles with the same box and the same way back to the image, and another third corner each. The second one
+// marks the tile, and a pixel that the first one alone covers is clear
+static void corners_checked(void)
+{
+    CompositorTriangleCfg call = {.compositor = &s_compositor,
+                                  .surface = 0u,
+                                  .layer = COMPOSITOR_CONTENT,
+                                  .image = TEST_COLORS,
+                                  .width = 4u,
+                                  .height = 2u,
+                                  .light = COMPOSITOR_LIGHT_NONE,
+                                  .corners = {{2560, 2560}, {4608, 2560}, {2560, 4608}},
+                                  .texels = {{0, 0}, {65536, 0}, {0, 65536}}};
+    begun();
+    int recorded = compositor_compositor_record.triangle(&call);
+    (void)ended();
+    const embed_u32 first = pixel(11u, 11u);
+    call.corners[0][0] = 4608;
+    call.corners[0][1] = 4608;
+    call.texels[0][0] = 65536;
+    call.texels[0][1] = 65536;
+    begun();
+    recorded = recorded && compositor_compositor_record.triangle(&call);
+    const embed_u32 marked = ended();
+    cli_check(recorded && (marked != 0u) && (first != TEST_GROUND) && (pixel(11u, 11u) == TEST_GROUND),
+              "a corner that moves inside the same box marks the tile");
+}
+
 static void refusals_checked(void)
 {
     embed_u32 marked = 0u;
     begun();
     (void)ended();
     __builtin_memcpy(s_region, s_pixels, EMBED_SIZEOF(s_region));
-    const CompositorSpriteCfg empty = colors_sprite(10.0, 10.0, 0.0, 0.0, 0.0, 0.0);
-    CompositorSpriteCfg none = colors_sprite(10.0, 10.0, 1.0, 0.0, 0.0, 1.0);
-    none.reach_x = 0.0;
-    const CompositorSpriteCfg apart = colors_sprite(1.0e9, -1.0e9, 1.0, 0.0, 0.0, 1.0);
+    const CompositorSpriteCfg empty = colors_sprite(TEST_FIXED(10), TEST_FIXED(10), 0, 0, 0, 0);
+    CompositorSpriteCfg none = colors_sprite(TEST_FIXED(10), TEST_FIXED(10), TEST_FIXED(1), 0, 0, TEST_FIXED(1));
+    none.reach_x = 0;
+    const CompositorSpriteCfg apart =
+        colors_sprite(TEST_FIXED(1000000000), TEST_FIXED(-1000000000), TEST_FIXED(1), 0, 0, TEST_FIXED(1));
     cli_check(sprite_composed(&empty, &marked) && sprite_composed(&none, &marked) && sprite_composed(&apart, &marked) &&
                   (marked == 0u) && pixels_same(s_region),
               "a matrix or a reach of no area, or a place off each surface, draws nothing and is no refusal");
-    const CompositorSpriteCfg large = colors_sprite(-60000.0, -20000.0, 30000.0, 0.0, 0.0, 30000.0);
+    const CompositorSpriteCfg large =
+        colors_sprite(TEST_FIXED(-60000), TEST_FIXED(-20000), TEST_FIXED(30000), 0, 0, TEST_FIXED(30000));
     cli_check(sprite_composed(&large, &marked) && (pixel(0u, 0u) == TEST_BLUE) && (pixel(127u, 63u) == TEST_BLUE),
               "a sprite far larger than the surface covers it with the texel that lies there");
-    CompositorSpriteCfg past = colors_sprite(10.0, 10.0, 1.0, 0.0, 0.0, 1.0);
+    CompositorSpriteCfg past = colors_sprite(TEST_FIXED(10), TEST_FIXED(10), TEST_FIXED(1), 0, 0, TEST_FIXED(1));
     past.source_x = 3u;
-    CompositorSpriteCfg wide = colors_sprite(10.0, 10.0, 1.0, 0.0, 0.0, 1.0);
-    wide.reach_x = 1.0e9;
-    CompositorSpriteCfg strange = colors_sprite(10.0, 10.0, 1.0, 0.0, 0.0, 1.0);
+    CompositorSpriteCfg wide = colors_sprite(TEST_FIXED(10), TEST_FIXED(10), TEST_FIXED(1), 0, 0, TEST_FIXED(1));
+    wide.reach_x = TEST_FIXED(1000000000);
+    CompositorSpriteCfg strange = colors_sprite(TEST_FIXED(10), TEST_FIXED(10), TEST_FIXED(1), 0, 0, TEST_FIXED(1));
     strange.filter = COMPOSITOR_FILTER_LINEAR + 1u;
-    CompositorSpriteCfg unnamed = colors_sprite(10.0, 10.0, 1.0, 0.0, 0.0, 1.0);
+    CompositorSpriteCfg unnamed = colors_sprite(TEST_FIXED(10), TEST_FIXED(10), TEST_FIXED(1), 0, 0, TEST_FIXED(1));
     unnamed.lit = 1;
     unnamed.normals = TEST_PAIR;
     cli_check(!sprite_composed(&past, &marked) && !sprite_composed(&wide, &marked) &&
@@ -259,8 +296,8 @@ static int spot_set(float x, float y, embed_u32 style)
 }
 
 // the gray at x, y through the matrix of the four numbers, with the normals of the image `normals`
-static CompositorSpriteCfg gray_sprite(double x, double y, double across_x, double down_x, double across_y,
-                                       double down_y, embed_u32 normals)
+static CompositorSpriteCfg gray_sprite(embed_i64 x, embed_i64 y, embed_i64 across_x, embed_i64 down_x,
+                                       embed_i64 across_y, embed_i64 down_y, embed_u32 normals)
 {
     CompositorSpriteCfg sprite = colors_sprite(x, y, across_x, down_x, across_y, down_y);
     sprite.image = TEST_GRAY;
@@ -279,14 +316,14 @@ static void diagonals_checked(void)
     for (embed_u32 turn = 0u; turn < 4u; turn += 1u)
     {
         const embed_u32 flip = COMPOSITOR_FLIP_DIAGONAL | turn;
-        const double across = ((flip & COMPOSITOR_FLIP_ACROSS) != 0u) ? -1.0 : 1.0;
-        const double down = ((flip & COMPOSITOR_FLIP_DOWN) != 0u) ? -1.0 : 1.0;
-        const double x = (across < 0.0) ? 65.0 : 63.0;
-        const double y = (down < 0.0) ? 34.0 : 30.0;
-        const CompositorSpriteCfg plain = colors_sprite(x, y, 0.0, across, down, 0.0);
+        const embed_i64 across = ((flip & COMPOSITOR_FLIP_ACROSS) != 0u) ? TEST_FIXED(-1) : TEST_FIXED(1);
+        const embed_i64 down = ((flip & COMPOSITOR_FLIP_DOWN) != 0u) ? TEST_FIXED(-1) : TEST_FIXED(1);
+        const embed_i64 x = (across < 0) ? TEST_FIXED(65) : TEST_FIXED(63);
+        const embed_i64 y = (down < 0) ? TEST_FIXED(34) : TEST_FIXED(30);
+        const CompositorSpriteCfg plain = colors_sprite(x, y, 0, across, down, 0);
         same[0] &= spot_set(70.0f, 20.0f, 0u) && region_composed(TEST_COLORS, 63, 30, flip, 0, 0) &&
                    sprite_composed(&plain, &marked) && pixels_same(s_region) && (pixel(63u, 30u) != TEST_GROUND);
-        const CompositorSpriteCfg lit = gray_sprite(x, y, 0.0, across, down, 0.0, TEST_NORMALS);
+        const CompositorSpriteCfg lit = gray_sprite(x, y, 0, across, down, 0, TEST_NORMALS);
         same[1] &= region_composed(TEST_GRAY, 63, 30, flip, 1, 0) && sprite_composed(&lit, &marked) &&
                    pixels_same(s_region) && (pixel(63u, 30u) != TEST_GROUND);
         CompositorSpriteCfg masked = lit;
@@ -296,7 +333,7 @@ static void diagonals_checked(void)
         same[2] &= spot_set(64.0f, 32.0f, 2u) && region_composed(TEST_GRAY, 63, 30, flip, 0, 1) &&
                    sprite_composed(&masked, &marked) && pixels_same(s_region);
         // the first column of the mask is the first row of the region, or its last where the region turns over down
-        const embed_u32 whole = (down < 0.0) ? 33u : 30u;
+        const embed_u32 whole = (down < 0) ? 33u : 30u;
         same[2] &= ((pixel(63u, whole) & 0xffu) != 0u) && ((pixel(64u, whole) & 0xffu) != 0u) &&
                    ((pixel(63u, 63u - whole) & 0xffu) == 0u);
     }
@@ -311,17 +348,19 @@ static void lamps_checked(void)
     int same = spot_set(70.0f, 20.0f, 0u);
     for (embed_u32 flip = 0u; flip < 4u; flip += 1u)
     {
-        const double across = ((flip & COMPOSITOR_FLIP_ACROSS) != 0u) ? -1.0 : 1.0;
-        const double down = ((flip & COMPOSITOR_FLIP_DOWN) != 0u) ? -1.0 : 1.0;
+        const embed_i64 across = ((flip & COMPOSITOR_FLIP_ACROSS) != 0u) ? TEST_FIXED(-1) : TEST_FIXED(1);
+        const embed_i64 down = ((flip & COMPOSITOR_FLIP_DOWN) != 0u) ? TEST_FIXED(-1) : TEST_FIXED(1);
         same &= region_composed(TEST_GRAY, 62, 30, flip, 1, 0);
         const CompositorSpriteCfg sprite =
-            gray_sprite((across < 0.0) ? 66.0 : 62.0, (down < 0.0) ? 32.0 : 30.0, across, 0.0, 0.0, down, TEST_NORMALS);
+            gray_sprite((across < 0) ? TEST_FIXED(66) : TEST_FIXED(62), (down < 0) ? TEST_FIXED(32) : TEST_FIXED(30),
+                        across, 0, 0, down, TEST_NORMALS);
         same &= sprite_composed(&sprite, &marked) && pixels_same(s_region) && (pixel(62u, 30u) != TEST_GROUND);
     }
     cli_check(same, "a lamp lights a mirrored sprite as it lights the region of the same flip");
     diagonals_checked();
     // the normal goes across the image, and the turn takes that way up on the surface
-    const CompositorSpriteCfg turned = gray_sprite(40.0, 34.0, 0.0, 1.0, -1.0, 0.0, TEST_ACROSS);
+    const CompositorSpriteCfg turned =
+        gray_sprite(TEST_FIXED(40), TEST_FIXED(34), 0, TEST_FIXED(1), TEST_FIXED(-1), 0, TEST_ACROSS);
     const int above = spot_set(41.0f, 8.0f, 0u) && sprite_composed(&turned, &marked);
     const embed_u32 lit = pixel(40u, 32u) & 0xffu;
     const int below = spot_set(41.0f, 56.0f, 0u) && sprite_composed(&turned, &marked);
@@ -329,10 +368,12 @@ static void lamps_checked(void)
     cli_check(above && below && (lit > 0x70u) && (dark == 0u),
               "the normals of a turned sprite turn with it: a lamp above lights them, and a lamp below does not");
     // a scale that differs across and down does not change the length of a way
-    const CompositorSpriteCfg stretched = gray_sprite(40.0, 34.0, 0.0, 8.0, -1.0, 0.0, TEST_ACROSS);
+    const CompositorSpriteCfg stretched =
+        gray_sprite(TEST_FIXED(40), TEST_FIXED(34), 0, TEST_FIXED(8), TEST_FIXED(-1), 0, TEST_ACROSS);
     cli_check(spot_set(41.0f, 8.0f, 0u) && sprite_composed(&stretched, &marked) && ((pixel(40u, 32u) & 0xffu) == lit),
               "a scale does not change the length of the normals");
-    CompositorSpriteCfg masked = gray_sprite(40.0, 30.0, 2.0, 0.0, 0.0, 2.0, TEST_ACROSS);
+    CompositorSpriteCfg masked =
+        gray_sprite(TEST_FIXED(40), TEST_FIXED(30), TEST_FIXED(2), 0, 0, TEST_FIXED(2), TEST_ACROSS);
     masked.lit = 0;
     masked.masked = 1;
     masked.mask = TEST_MASK;
@@ -341,11 +382,12 @@ static void lamps_checked(void)
               "a style with the red mask reads the mask through the matrix");
 }
 
-// the next number of the sequence of the check, from `least` to `most`
-static double drawn_number(embed_u32 *state, double least, double most)
+// the next number of the sequence of the check in 16.16, from `least` to `most`
+static embed_i64 drawn_number(embed_u32 *state, embed_i64 least, embed_i64 most)
 {
     *state = (*state * 1664525u) + 1013904223u;
-    return least + ((most - least) * ((double)(*state >> 8u) / 16777216.0));
+    // the way from the least to the most is far below 2^39
+    return least + (((most - least) * (embed_i64)(*state >> 8u)) / 16777216LL);
 }
 
 // 1 where each pixel of the last compose is the texel of the command `command`, or the ground where the texel is clear
@@ -371,20 +413,21 @@ static void rows_checked(void)
     int same = 1;
     for (embed_u32 at = 0u; at < 600u; at += 1u)
     {
-        const double most = ((at % 3u) == 0u) ? 1.5 : 30.0;
+        const embed_i64 most = ((at % 3u) == 0u) ? (TEST_FIXED(3) / 2) : TEST_FIXED(30);
         CompositorSpriteCfg sprite = colors_sprite(
-            drawn_number(&state, -40.0, 140.0), drawn_number(&state, -40.0, 100.0), drawn_number(&state, -most, most),
+            drawn_number(&state, TEST_FIXED(-40), TEST_FIXED(140)),
+            drawn_number(&state, TEST_FIXED(-40), TEST_FIXED(100)), drawn_number(&state, -most, most),
             drawn_number(&state, -most, most), drawn_number(&state, -most, most), drawn_number(&state, -most, most));
         // a scale with no turn has a row of the image for each row of the window
-        sprite.matrix[1] = ((at % 5u) == 0u) ? 0.0 : sprite.matrix[1];
-        sprite.matrix[2] = ((at % 5u) == 0u) ? 0.0 : sprite.matrix[2];
+        sprite.matrix[1] = ((at % 5u) == 0u) ? 0 : sprite.matrix[1];
+        sprite.matrix[2] = ((at % 5u) == 0u) ? 0 : sprite.matrix[2];
         sprite.filter = at % 2u;
         sprite.source_x = (at / 2u) % 2u;
         sprite.width = 1u + ((at / 4u) % 3u);
         sprite.source_y = (at / 8u) % 2u;
         sprite.height = 2u - sprite.source_y;
-        sprite.reach_x = ((at % 4u) == 0u) ? drawn_number(&state, 0.1, 40.0) : (double)sprite.width;
-        sprite.reach_y = ((at % 7u) == 0u) ? drawn_number(&state, 0.1, 40.0) : (double)sprite.height;
+        sprite.reach_x = ((at % 4u) == 0u) ? drawn_number(&state, 6554, TEST_FIXED(40)) : TEST_FIXED(sprite.width);
+        sprite.reach_y = ((at % 7u) == 0u) ? drawn_number(&state, 6554, TEST_FIXED(40)) : TEST_FIXED(sprite.height);
         const int recorded = sprite_composed(&sprite, &marked);
         const CompositorLayer *const layer = &s_compositor.surface[0].layer[COMPOSITOR_CONTENT];
         same &= recorded && ((layer->shown_count == 0u) || texels_same(&layer->shown[0]));
@@ -414,10 +457,11 @@ static int triangle_recorded(embed_u32 image, const embed_u32 *side, const float
                                   .light = light};
     for (unsigned int at = 0u; at < 3u; at += 1u)
     {
-        call.corners[at][0] = (double)places[2u * corners[at]];
-        call.corners[at][1] = (double)places[(2u * corners[at]) + 1u];
-        call.texels[at][0] = (double)uvs[2u * corners[at]] * side[0];
-        call.texels[at][1] = (double)uvs[(2u * corners[at]) + 1u] * side[1];
+        // the fill of a mesh takes floats. A place is a part of 1/16 of a pixel, and a place on the image is 0 or 1
+        call.corners[at][0] = (embed_i64)(places[2u * corners[at]] * 256.0f);
+        call.corners[at][1] = (embed_i64)(places[(2u * corners[at]) + 1u] * 256.0f);
+        call.texels[at][0] = (embed_i32)uvs[2u * corners[at]] * (embed_i32)side[0] * 65536;
+        call.texels[at][1] = (embed_i32)uvs[(2u * corners[at]) + 1u] * (embed_i32)side[1] * 65536;
     }
     return compositor_compositor_record.triangle(&call);
 }
@@ -556,6 +600,7 @@ void test_compositor_sprite_checks(void)
     matrix_checked();
     reach_checked();
     changes_checked();
+    corners_checked();
     refusals_checked();
     rows_checked();
     triangles_checked();

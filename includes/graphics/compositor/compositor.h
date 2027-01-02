@@ -374,18 +374,43 @@ typedef struct
 // COMPOSITOR_FLIP_ACROSS of its flip puts the top end at the right. It does not use the other bits.
 //
 // A sprite holds the fields of a region but the flip, and the box that it covers in its place and its size. Its matrix
-// does the work of each flip, the diagonal too. Its filter is in `count`. `inverse` is the inverse of its matrix, the
-// way back from a pixel to its texel. `from_x` and `from_y` are the place in its rectangle of the top left of the first
-// pixel of the box. `reach_x` and `reach_y` are the texels that it covers across and down, and `source_width` and
-// `source_height` the sides of its rectangle.
+// does the work of each flip, the diagonal too. Its filter is in `count`. `way` holds its matrix, its place and its
+// reach as the caller gave them. The draw works each texel out from those, and no number of the record has a round.
+// `source_width` and `source_height` are the sides of its rectangle.
 //
-// A triangle holds the fields of a sprite. Its matrix is that of its three corners, and a texel past its rectangle is
-// the texel at the edge. `corner` has the x and y of each corner from the top left of the box, in 1/256 of a pixel.
+// A triangle holds the fields of a sprite. `way` holds its three corners from the top left of the box, in 1/256 of a
+// pixel, and their places in its rectangle. A texel past its rectangle is the texel at the edge.
 //
 // A region, a sprite and a capsule hold more on a layer that a lamp lights. `rendering` holds the bits of their
 // rendering layers, 0 for each layer. `unlit` is 1 where the lamps do not light them. `shadow` is their part in the
 // shadows, a code of COMPOSITOR_SHADOW_*. `cutoff` is the least alpha of the stencil of an unshadowed command, from 0
 // to 255. `caster_layers` holds the bits of the layers whose planes the command goes into, 0 for its own layer alone
+//
+// The ways of a sprite. They are the place on the surface of the top left of its first texel, the texels that it
+// covers, and its matrix. Each number is in 16.16
+typedef struct
+{
+    embed_i64 place[2];
+    embed_i64 reach[2];
+    embed_i32 matrix[4];
+} CompositorSpriteWay;
+
+// The ways of a triangle: the x and y of each corner, and then the texel across and down of each corner in 16.16
+typedef struct
+{
+    embed_i32 corner[6];
+    embed_i32 texel[6];
+} CompositorTriangleWay;
+
+// the ways of a sprite or of a triangle, and their words for a compare. Each other command holds 0 in each word
+typedef union {
+    embed_u32 word[12];
+    CompositorSpriteWay sprite;
+    CompositorTriangleWay triangle;
+} CompositorWay;
+_Static_assert(EMBED_SIZEOF(CompositorWay) == 48u, "the words of a way are all of it");
+
+// a command, as the comment above gives its fields
 typedef struct
 {
     embed_u32 type;
@@ -413,16 +438,11 @@ typedef struct
     embed_u8 unlit;
     embed_u8 cutoff;
     embed_u8 caster_layers;
-    float inverse[4];
-    float from_x;
-    float from_y;
-    float reach_x;
-    float reach_y;
     embed_u16 source_width;
     embed_u16 source_height;
-    embed_i32 corner[6];
+    CompositorWay way;
 } CompositorCommand;
-_Static_assert(EMBED_SIZEOF(CompositorCommand) == 128u, "a command is 128 bytes on every target, with no padding");
+_Static_assert(EMBED_SIZEOF(CompositorCommand) == 120u, "a command is 120 bytes on every target, with no padding");
 
 // A glyph of a run: its pen on the baseline in 16.16, and its entry in the atlas, baked at the place its x falls on
 typedef struct
@@ -1018,11 +1038,11 @@ struct CompositorSpriteCfg
     Compositor *compositor;
     embed_u32 surface;
     embed_u32 layer;
-    double x;
-    double y;
-    double matrix[4];
-    double reach_x;
-    double reach_y;
+    embed_i64 x;
+    embed_i64 y;
+    embed_i64 matrix[4];
+    embed_i64 reach_x;
+    embed_i64 reach_y;
     embed_u32 image;
     embed_u32 source_x;
     embed_u32 source_y;
@@ -1048,8 +1068,8 @@ struct CompositorTriangleCfg
     Compositor *compositor;
     embed_u32 surface;
     embed_u32 layer;
-    double corners[3][2];
-    double texels[3][2];
+    embed_i64 corners[3][2];
+    embed_i32 texels[3][2];
     embed_u32 image;
     embed_u32 source_x;
     embed_u32 source_y;

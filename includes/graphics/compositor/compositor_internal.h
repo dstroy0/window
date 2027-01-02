@@ -335,6 +335,11 @@ typedef struct
     embed_i64 y;
 } CompositorCorner;
 
+// The ways on the surface of a texel of the sprite or the triangle `command`, into `column`. They are x and y of the
+// way across the image, then x and y of the way down. Each pair has a scale above 0 of its own, as the caller wants its
+// direction alone. A triangle whose texels lie in one line gives 0 in each (compositor_sprite.c)
+void compositor_sprite_columns(const CompositorCommand *command, embed_i64 column[4]);
+
 // A side of a triangle along one row. It has its weight at the pixel in column 0, and the step of the weight from a
 // pixel to the next. Last comes the least weight of a pixel in the triangle
 typedef struct

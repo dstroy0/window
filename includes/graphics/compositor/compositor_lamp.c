@@ -1650,16 +1650,16 @@ static void lamp_normal_ways(const CompositorCommand *command, float way[4])
     way[3] = diagonal ? 0.0f : -over_y;
     if (COMPOSITOR_MATRIXED(command->type))
     {
-        // The columns of a matrix are those of its inverse turned a quarter, times its area. A record has an area. Thus
-        // neither length is 0
-        const float *const back = command->inverse;
-        const float turn = (((back[0] * back[3]) - (back[1] * back[2])) < 0.0f) ? -1.0f : 1.0f;
-        const float across = arith_root_f32((back[3] * back[3]) + (back[2] * back[2]));
-        const float down = arith_root_f32((back[1] * back[1]) + (back[0] * back[0]));
-        way[0] = (turn * back[3]) / across;
-        way[1] = (-turn * back[2]) / across;
-        way[2] = (turn * back[1]) / down;
-        way[3] = (-turn * back[0]) / down;
+        // the way up the image is the way down turned over. A command with no way keeps those of an image as it is
+        embed_i64 column[4];
+        compositor_sprite_columns(command, column);
+        const float unit[4] = {(float)column[0], (float)column[1], -(float)column[2], -(float)column[3]};
+        const float across = arith_root_f32((unit[0] * unit[0]) + (unit[1] * unit[1]));
+        const float down = arith_root_f32((unit[2] * unit[2]) + (unit[3] * unit[3]));
+        for (unsigned int at = 0u; (across > 0.0f) && (down > 0.0f) && (at < 4u); at += 1u)
+        {
+            way[at] = unit[at] / ((at < 2u) ? across : down);
+        }
     }
 }
 
