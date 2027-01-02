@@ -19,19 +19,11 @@
 #include "base/callback_cfg/callback_cfg.h"
 #include "base/system_calls/system_calls.h"
 #include "cellularum_laboro/cellularum_laboro.h"
+#include "ios_pad.h"
+#include "ios_runtime.h"
 #include "memoria_operor/memoria_operor.h"
 #include "platform/platform.h"
 #include "text/messages/messages.h"
-
-// The headers of the system have a type Rect of their own. They read it here as SystemRect, and Rect stays the type of
-// raster.h
-#define Rect SystemRect
-#include <CoreFoundation/CoreFoundation.h>
-#include <CoreGraphics/CoreGraphics.h>
-#include <crt_externs.h>
-#include <objc/message.h>
-#include <objc/runtime.h>
-#undef Rect
 
 // The calls and the name of a note that UIKit exports. A C file cannot read the headers of UIKit, which are
 // Objective-C
@@ -119,58 +111,9 @@ typedef struct
     const Input *input;
 } IosWindowCtx;
 
-// The messages of the runtime, one for each shape of arguments and answer that the window sends. Each casts
-// objc_msgSend to the exact type of the method, as the runtime asks of a call from C
-static SEL ios_selector(const char *name)
-{
-    return sel_registerName(name);
-}
-
-static id ios_send(id receiver, const char *name)
-{
-    return ((id (*)(id, SEL))objc_msgSend)(receiver, ios_selector(name));
-}
-
-static id ios_send_id(id receiver, const char *name, id argument)
-{
-    return ((id (*)(id, SEL, id))objc_msgSend)(receiver, ios_selector(name), argument);
-}
-
-static long ios_long(id receiver, const char *name)
-{
-    return ((long (*)(id, SEL))objc_msgSend)(receiver, ios_selector(name));
-}
-
-static unsigned long ios_unsigned(id receiver, const char *name)
-{
-    return ((unsigned long (*)(id, SEL))objc_msgSend)(receiver, ios_selector(name));
-}
-
-static double ios_double(id receiver, const char *name)
-{
-    return ((double (*)(id, SEL))objc_msgSend)(receiver, ios_selector(name));
-}
-
 static CGRect ios_rect(id receiver, const char *name)
 {
     return ((CGRect (*)(id, SEL))objc_msgSend)(receiver, ios_selector(name));
-}
-
-static id ios_class(const char *name)
-{
-    // Explicit cast takes a class as the object that receives its class methods
-    return (id)objc_getClass(name);
-}
-
-static id ios_made(const char *name)
-{
-    return ios_send(ios_send(ios_class(name), "alloc"), "init");
-}
-
-static id ios_string(const char *text)
-{
-    return ((id (*)(id, SEL, const char *))objc_msgSend)(ios_class("NSString"), ios_selector("stringWithUTF8String:"),
-                                                         text);
 }
 
 // the scale of the view: its pixels over its points
@@ -426,7 +369,7 @@ static void ios_pressed(id presses, int down)
     const unsigned long count = ios_unsigned(all, "count");
     for (unsigned long at = 0UL; at < count; at += 1UL)
     {
-        const id press = ((id (*)(id, SEL, unsigned long))objc_msgSend)(all, ios_selector("objectAtIndex:"), at);
+        const id press = ios_at(all, at);
         const id key = ios_send(press, "key");
         if (key != EMBED_NULL)
         {
@@ -564,7 +507,7 @@ static BOOL ios_app_launched(id self, SEL command, id application, id options)
 }
 
 // The run loop's source of a wake, on the main thread. A wake after the close ends the process, as UIKit keeps the
-// thread. platform_process_ended closes the platform first
+// thread. platform_process_ended closes the platform first. A wake reads the pads before the window runs
 static void ios_woken(void *info)
 {
     const System *const system = info;
@@ -572,6 +515,7 @@ static void ios_woken(void *info)
     {
         platform_process_ended(0);
     }
+    ios_pads_read();
     system->events->woken(system->context);
 }
 
@@ -710,6 +654,7 @@ void *system_native(const SystemPositionCfg *args)
 void system_close(const SystemCfg *args)
 {
     args->system->closed = 1;
+    ios_pads_off();
     system_wake(args);
 }
 
@@ -801,10 +746,16 @@ void system_pointer_close(const SystemPointerCfg *args)
     (void)args;
 }
 
-// this body reads no pads
+// an input of a pad, given to the window of `context`
+static void ios_pad_input(void *context, const Input *input)
+{
+    EMBED_CALL(ios_input, IosWindowCtx, .system = (System *)context, .input = input);
+}
+
 int system_pads(const SystemPadsCfg *args)
 {
-    (void)args;
-    return 0;
+    ios_pads_off();
+    return (args->on != 0) &&
+           EMBED_CALL(ios_pads_on, IosPadsCfg, .each = ios_pad_input, .context = args->system, .pads = args);
 }
 #endif

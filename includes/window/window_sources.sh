@@ -22,11 +22,11 @@ window_body_of() {
         *windows*)
             WINDOW_BODY=("$platform/windows/windows_window.c" "$platform/windows/windows_pad.c")
             WINDOW_LIBRARIES=(-lgdi32 -ldwmapi -ld3d12 -ldxgi -ldxguid -lhid) ;;
-        # The window of iOS reaches UIKit through the runtime of Objective-C. It reads no pads
+        # the window and the pads of iOS reach UIKit and GameController through the runtime of Objective-C
         *apple-ios*)
-            WINDOW_BODY=("$platform/posix/ios/ios_window.c")
+            WINDOW_BODY=("$platform/posix/ios/ios_window.c" "$platform/posix/ios/ios_pad.c")
             WINDOW_LIBRARIES=(-lobjc -framework UIKit -framework QuartzCore -framework CoreGraphics
-                              -framework CoreFoundation -framework Foundation) ;;
+                              -framework CoreFoundation -framework Foundation -framework GameController) ;;
         # the window of macOS reaches AppKit through the runtime of Objective-C, and links the frameworks it calls
         *darwin*)
             WINDOW_BODY=("$platform/posix/macos/macos_window.c" "$platform/posix/macos/macos_pad.c")
