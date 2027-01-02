@@ -84,15 +84,35 @@ static WindowArea main_area(void)
     return areas[0];
 }
 
+static const SystemEvents s_events = {each_sized, each_input,     each_woken,  each_context,
+                                      each_hit,   each_displayed, each_context};
+
+static WindowPosition place_of(const System *system)
+{
+    WindowPosition place = {0, 0, 0u, 0u, 0};
+    system_on_position(&(SystemPositionCfg){.system_read = system, .position_out = &place});
+    return place;
+}
+
 static System *opened(const WindowPosition *place, int decorated)
 {
-    static const SystemEvents s_events = {each_sized, each_input,     each_woken,  each_context,
-                                          each_hit,   each_displayed, each_context};
     static char s_why[256];
     VerbaLinea why = {s_why, EMBED_SIZEOF(s_why), 0ULL};
     System *const system = system_open(&(SystemPositionTitleCfg){
         .place = place, .title = "frame", .events = &s_events, .err_msg = &why, .decorated = decorated});
     cli_check(system != EMBED_NULL, "the window opens");
+    return system;
+}
+
+// a second window in front of `owner`, modal where `modal` is 1
+static System *owned_opened(System *owner, int modal)
+{
+    static char s_why[256];
+    VerbaLinea why = {s_why, EMBED_SIZEOF(s_why), 0ULL};
+    const WindowPosition place = {place_of(owner).x + 40, place_of(owner).y + 40, 300u, 200u, 0};
+    System *const system = system_owner_open(&(SystemPositionTitleCfg){
+        .place = &place, .title = "owned", .events = &s_events, .err_msg = &why, .owner = owner, .modal = modal});
+    cli_check(system != EMBED_NULL, "the owned window opens");
     return system;
 }
 
@@ -121,13 +141,6 @@ static WindowPosition client_of(const System *system)
     GetClientRect(system->window, &client);
     ClientToScreen(system->window, &at);
     return (WindowPosition){at.x, at.y, (unsigned int)client.right, (unsigned int)client.bottom, 0};
-}
-
-static WindowPosition place_of(const System *system)
-{
-    WindowPosition place = {0, 0, 0u, 0u, 0};
-    system_on_position(&(SystemPositionCfg){.system_read = system, .position_out = &place});
-    return place;
 }
 
 static int same(WindowPosition one, WindowPosition other)
@@ -301,10 +314,34 @@ void test_the_client_scales_alone_to_another_monitor(void)
         const LRESULT given = SendMessageW(system->window, WM_GETDPISCALEDSIZE, (WPARAM)next, (LPARAM)&size);
         RECT outer = {0, 0, MulDiv(WIDE, next, dots), MulDiv(TALL, next, dots)};
         AdjustWindowRectExForDpi(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0u, (UINT)next);
-        right += (given && (size.cx == (outer.right - outer.left)) && (size.cy == (outer.bottom - outer.top))) ? 1u : 0u;
+        right +=
+            (given && (size.cx == (outer.right - outer.left)) && (size.cy == (outer.bottom - outer.top))) ? 1u : 0u;
     }
     cli_check(right == 9u, "the client has its size at each scale, and the frame of that scale is outside it");
     closed(system);
+#else
+    cli_check(1, "the body in the suite is a part of Windows");
+#endif
+    window_checks_ended();
+}
+
+void test_an_owner_waits_for_each_modal_window(void)
+{
+#if defined(_WIN32)
+    const WindowArea area = main_area();
+    System *const owner = opened(&(WindowPosition){area.x + 100, area.y + 100, WIDE, TALL, 0}, 0);
+    System *const beside = owned_opened(owner, 0);
+    cli_check(IsWindowEnabled(owner->window), "a window that is not modal leaves its owner its input");
+    System *const first = owned_opened(owner, 1);
+    cli_check(!IsWindowEnabled(owner->window), "a modal window takes the input of its owner");
+    closed(beside);
+    cli_check(!IsWindowEnabled(owner->window), "the close of a window that is not modal changes nothing");
+    System *const second = owned_opened(owner, 1);
+    closed(second);
+    cli_check(!IsWindowEnabled(owner->window), "the owner has no input while one modal window is open");
+    closed(first);
+    cli_check(IsWindowEnabled(owner->window), "the close of the last one gives the owner its input");
+    closed(owner);
 #else
     cli_check(1, "the body in the suite is a part of Windows");
 #endif
@@ -319,7 +356,8 @@ void test_a_window_comes_in_sight(void)
     static Color s_pixels[WIDE * TALL];
     System *const drawn = opened(&place, 0);
     cli_check(!in_sight(drawn), "a window with no picture yet is out of sight");
-    system_present(&(SystemRasterCfg){.system = drawn, .raster = &(Raster){WIDE, TALL, s_pixels, EMBED_NULL, 0ULL, 0ULL}});
+    system_present(
+        &(SystemRasterCfg){.system = drawn, .raster = &(Raster){WIDE, TALL, s_pixels, EMBED_NULL, 0ULL, 0ULL}});
     cli_check(in_sight(drawn), "its first picture puts it in sight");
     closed(drawn);
 

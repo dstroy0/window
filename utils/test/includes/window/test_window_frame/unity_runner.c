@@ -12,6 +12,7 @@ extern void test_a_place_given_back_opens_the_same_window(void);
 extern void test_the_caption_stays_in_the_area(void);
 extern void test_a_window_off_its_normal_place_keeps_its_client(void);
 extern void test_the_client_scales_alone_to_another_monitor(void);
+extern void test_an_owner_waits_for_each_modal_window(void);
 extern void test_a_window_comes_in_sight(void);
 
 
@@ -92,6 +93,8 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
       UNITY_PRINT_EOL();
       UnityPrint("  test_the_client_scales_alone_to_another_monitor");
       UNITY_PRINT_EOL();
+      UnityPrint("  test_an_owner_waits_for_each_modal_window");
+      UNITY_PRINT_EOL();
       UnityPrint("  test_a_window_comes_in_sight");
       UNITY_PRINT_EOL();
       return 0;
@@ -100,12 +103,13 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
   }
 #endif
   UnityBegin("utils/test/includes/window/test_window_frame/test_window_frame.c");
-  run_test(test_the_client_keeps_its_size_and_place, "test_the_client_keeps_its_size_and_place", 166);
-  run_test(test_a_place_given_back_opens_the_same_window, "test_a_place_given_back_opens_the_same_window", 201);
-  run_test(test_the_caption_stays_in_the_area, "test_the_caption_stays_in_the_area", 225);
-  run_test(test_a_window_off_its_normal_place_keeps_its_client, "test_a_window_off_its_normal_place_keeps_its_client", 251);
-  run_test(test_the_client_scales_alone_to_another_monitor, "test_the_client_scales_alone_to_another_monitor", 290);
-  run_test(test_a_window_comes_in_sight, "test_a_window_comes_in_sight", 314);
+  run_test(test_the_client_keeps_its_size_and_place, "test_the_client_keeps_its_size_and_place", 179);
+  run_test(test_a_place_given_back_opens_the_same_window, "test_a_place_given_back_opens_the_same_window", 214);
+  run_test(test_the_caption_stays_in_the_area, "test_the_caption_stays_in_the_area", 238);
+  run_test(test_a_window_off_its_normal_place_keeps_its_client, "test_a_window_off_its_normal_place_keeps_its_client", 264);
+  run_test(test_the_client_scales_alone_to_another_monitor, "test_the_client_scales_alone_to_another_monitor", 303);
+  run_test(test_an_owner_waits_for_each_modal_window, "test_an_owner_waits_for_each_modal_window", 328);
+  run_test(test_a_window_comes_in_sight, "test_a_window_comes_in_sight", 351);
 
   return UNITY_END();
 }

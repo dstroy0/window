@@ -1620,10 +1620,17 @@ void system_close(const SystemCfg *args)
     EMBED_CALL(windows_pads_off, WindowsPadsCfg, .window = args->system->window);
     EMBED_CALL(system_device_release, SystemWindowsCtx, .device = &args->system->device);
     // The owner of a modal window takes input again before the modal window goes. Thus the system gives it the focus
-    if (args->system->modal_owner != EMBED_NULL)
+    // It takes none while another modal window of it is open
+    const HWND modal_owner = args->system->modal_owner;
+    args->system->modal_owner = EMBED_NULL;
+    int modals = 0;
+    for (unsigned int at = 0u; at < SYSTEM_WINDOWS; at += 1u)
     {
-        EnableWindow(args->system->modal_owner, TRUE);
-        args->system->modal_owner = EMBED_NULL;
+        modals += (s_systems[at].taken && (s_systems[at].modal_owner == modal_owner)) ? 1 : 0;
+    }
+    if ((modal_owner != EMBED_NULL) && (modals == 0))
+    {
+        EnableWindow(modal_owner, TRUE);
     }
     if (args->system->window != EMBED_NULL)
     {
