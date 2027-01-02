@@ -15,6 +15,7 @@
 #include "../../../window_check.h"
 #include "graphics/compositor/compositor.h"
 #include "graphics/compositor/compositor_internal.h"
+#include "memoria_operor/memoria_operor.h"
 
 #define TEST_WIDTH 128u
 #define TEST_HEIGHT 64u
@@ -133,7 +134,7 @@ static int region_composed(embed_u32 image, embed_i32 x, embed_i32 y, embed_u32 
                    .width = 4u, .height = 2u, .light = COMPOSITOR_LIGHT_NONE, .flip = flip, .lit = lit,
                    .normals = lit ? TEST_NORMALS : 0u, .masked = masked, .mask = masked ? TEST_MASK : 0u);
     (void)ended();
-    __builtin_memcpy(s_region, s_pixels, EMBED_SIZEOF(s_region));
+    EMBED_CALL(memor.cpy, MemoriaCfg, .dst = s_region, .src = s_pixels, .bytes = EMBED_SIZEOF(s_region));
     return recorded;
 }
 
@@ -247,7 +248,7 @@ static void refusals_checked(void)
     embed_u32 marked = 0u;
     begun();
     (void)ended();
-    __builtin_memcpy(s_region, s_pixels, EMBED_SIZEOF(s_region));
+    EMBED_CALL(memor.cpy, MemoriaCfg, .dst = s_region, .src = s_pixels, .bytes = EMBED_SIZEOF(s_region));
     const CompositorSpriteCfg empty = colors_sprite(TEST_FIXED(10), TEST_FIXED(10), 0, 0, 0, 0);
     CompositorSpriteCfg none = colors_sprite(TEST_FIXED(10), TEST_FIXED(10), TEST_FIXED(1), 0, 0, TEST_FIXED(1));
     none.reach_x = 0;

@@ -11,6 +11,11 @@
 #include "base/job_ring/job_workers.h"
 #include "memoria_operor/memoria_operor.h"
 
+#if COMPOSITOR_VECTOR
+// the lanes at any address, for a load and a store
+EMBED_RAW_TYPE(CompositorBytes, OverBytesRaw);
+#endif
+
 // the alignment of the parts of a block, in bytes: a cache line
 #define COMPOSITOR_ALIGN 64ULL
 #define COMPOSITOR_ALIGNED(bytes_) ((((embed_u64)(bytes_)) + COMPOSITOR_ALIGN - 1ULL) & ~(COMPOSITOR_ALIGN - 1ULL))
@@ -1021,12 +1026,10 @@ void compositor_over(const CompositorOverCfg *args)
 #if COMPOSITOR_VECTOR
     for (; (at + 4u) <= args->count; at += 4u)
     {
-        CompositorBytes target;
-        CompositorBytes source;
-        __builtin_memcpy(&target, args->target + at, EMBED_SIZEOF(target));
-        __builtin_memcpy(&source, args->source + at, EMBED_SIZEOF(source));
+        const CompositorBytes target = *(const OverBytesRaw *)(args->target + at);
+        const CompositorBytes source = *(const OverBytesRaw *)(args->source + at);
         const CompositorBytes made = compositor_over_four(target, source);
-        __builtin_memcpy(args->target + at, &made, EMBED_SIZEOF(made));
+        *(OverBytesRaw *)(args->target + at) = made;
     }
 #endif
     for (; at < args->count; at += 1u)
@@ -1057,10 +1060,9 @@ EMBED_INLINE void compositor_over_color(const CompositorCtx *args)
     const CompositorBytes source = (CompositorBytes)words;
     for (; (at + 4u) <= args->count; at += 4u)
     {
-        CompositorBytes target;
-        __builtin_memcpy(&target, args->target + at, EMBED_SIZEOF(target));
+        const CompositorBytes target = *(const OverBytesRaw *)(args->target + at);
         const CompositorBytes made = compositor_over_four(target, source);
-        __builtin_memcpy(args->target + at, &made, EMBED_SIZEOF(made));
+        *(OverBytesRaw *)(args->target + at) = made;
     }
 #endif
     for (; at < args->count; at += 1u)

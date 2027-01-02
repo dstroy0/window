@@ -55,18 +55,6 @@ static embed_i32 sprite_place(embed_i64 value)
     return (embed_i32)((raised > SPRITE_REACH) ? SPRITE_REACH : raised);
 }
 
-// the product of two numbers in 16.16, rounded down, and kept inside SPRITE_FAR
-static embed_i64 sprite_times(embed_i64 one, embed_i64 other)
-{
-    embed_i64 product = 0;
-    if (__builtin_mul_overflow(one, other, &product))
-    {
-        return ((one < 0) != (other < 0)) ? -SPRITE_FAR : SPRITE_FAR;
-    }
-    // a shift of a number below 0 goes toward the lower one, and 63 bits less 16 lie inside SPRITE_FAR
-    return product >> 16u;
-}
-
 // A whole number of 128 bits with a sign, its low half first, as the complement of two
 typedef struct
 {
@@ -88,6 +76,20 @@ static SpriteWide sprite_wide(embed_i64 one, embed_i64 other)
     return ((one < 0) == (other < 0))
                ? whole
                : (SpriteWide){0ULL - whole.low, ~whole.high + ((whole.low == 0ULL) ? 1ULL : 0ULL)};
+}
+
+// the product of two numbers in 16.16, rounded down, and kept inside SPRITE_FAR
+static embed_i64 sprite_times(embed_i64 one, embed_i64 other)
+{
+    const SpriteWide product = sprite_wide(one, other);
+    // a product fits 64 bits with a sign where each bit of its high half is the top bit of its low half
+    if (product.high != (0ULL - (product.low >> 63u)))
+    {
+        return ((one < 0) != (other < 0)) ? -SPRITE_FAR : SPRITE_FAR;
+    }
+    // The cast keeps the bits of the product. A shift of a number below 0 goes toward the lower one, and 63 bits less
+    // 16 lie inside SPRITE_FAR
+    return (embed_i64)product.low >> 16u;
 }
 
 // the sum of `one` and `other`, which fits
@@ -701,13 +703,16 @@ EMBED_INLINE embed_u32 sprite_kept(embed_i32 place, embed_i32 last)
 typedef unsigned short SpritePair EMBED_VECTOR(16);
 typedef short SpriteWays EMBED_VECTOR(16);
 typedef embed_i32 SpriteSums EMBED_VECTOR(16);
+// the lanes at any address, for a load and a store
+EMBED_RAW_TYPE(CompositorPair, SpritePairRaw);
+// the four bytes of a pixel as its word
+EMBED_RAW_TYPE(embed_u32, SpriteTexelRaw);
 
 // The two texels `near` and `next` as lanes
 EMBED_INLINE SpritePair sprite_paired(embed_u32 near, embed_u32 next)
 {
     const embed_u64 both = (embed_u64)near | ((embed_u64)next << 32u);
-    CompositorPair bytes;
-    __builtin_memcpy(&bytes, &both, EMBED_SIZEOF(bytes));
+    const CompositorPair bytes = *(const SpritePairRaw *)&both;
     return __builtin_convertvector(bytes, SpritePair);
 }
 
@@ -726,9 +731,7 @@ EMBED_INLINE embed_u32 sprite_mixed_lanes(SpritePair above, SpritePair below, em
     const SpriteSums whole = (sums + (embed_i32)(8388608 + 32768)) >> 16u;
     typedef unsigned char SpriteBytes EMBED_VECTOR(4);
     const SpriteBytes bytes = __builtin_convertvector(whole, SpriteBytes);
-    embed_u32 pixel = 0u;
-    __builtin_memcpy(&pixel, &bytes, EMBED_SIZEOF(pixel));
-    return pixel;
+    return *(const SpriteTexelRaw *)&bytes;
 }
 #endif
 

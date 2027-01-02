@@ -157,6 +157,8 @@ static embed_u32 light_one(const LightSet *set, embed_u32 pixel, embed_u32 norma
 #if LIGHT_VECTOR
 // four floats, one for each of four pixels
 typedef float LightFloats EMBED_VECTOR(16);
+// the lanes at any address, for a load and a store
+EMBED_RAW_TYPE(CompositorWords, LightWordsRaw);
 
 EMBED_INLINE LightFloats light_splat(float value)
 {
@@ -181,10 +183,8 @@ EMBED_INLINE CompositorWords light_channel(LightFloats channel, LightFloats diff
 static void light_four(const LightSet *set, embed_u32 *pixels, const embed_u32 *normals, LightFloats place_x,
                        float place_y)
 {
-    CompositorWords colors;
-    CompositorWords ways;
-    __builtin_memcpy(&colors, pixels, EMBED_SIZEOF(colors));
-    __builtin_memcpy(&ways, normals, EMBED_SIZEOF(ways));
+    const CompositorWords colors = *(const LightWordsRaw *)pixels;
+    const CompositorWords ways = *(const LightWordsRaw *)normals;
     const LightFloats unit = light_splat(LIGHT_UNIT);
     const LightFloats middle = light_splat(128.0f);
     const LightFloats zero = light_splat(0.0f);
@@ -232,7 +232,7 @@ static void light_four(const LightSet *set, embed_u32 *pixels, const embed_u32 *
                                  (light_channel(light_bytes(colors, 16u), diffuse_red, glint_red, alpha) << 16u) |
                                  (light_channel(light_bytes(colors, 8u), diffuse_green, glint_green, alpha) << 8u) |
                                  light_channel(light_bytes(colors, 0u), diffuse_blue, glint_blue, alpha);
-    __builtin_memcpy(pixels, &made, EMBED_SIZEOF(made));
+    *(LightWordsRaw *)pixels = made;
 }
 #endif
 

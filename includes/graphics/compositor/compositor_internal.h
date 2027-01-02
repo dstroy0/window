@@ -74,8 +74,8 @@ EMBED_INLINE float compositor_curve_read(const CompositorCurve *curve, float sha
         return 1.0f;
     }
     // a float holds its share as 23 bits of m and an exponent, which is 126 - k below 1
-    embed_u32 bits;
-    __builtin_memcpy(&bits, &share, EMBED_SIZEOF(bits));
+    EMBED_RAW_TYPE(embed_u32, CurveBitsRaw);
+    const embed_u32 bits = *(const CurveBitsRaw *)&share;
     const embed_u32 rest_bits = 23u - COMPOSITOR_CURVE_PLACE_BITS;
     const embed_u32 place = (bits >> rest_bits) & (COMPOSITOR_CURVE_PLACES - 1u);
     const embed_u64 rest = bits & ((1u << rest_bits) - 1u);

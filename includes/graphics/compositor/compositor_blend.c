@@ -10,6 +10,14 @@
 #include "compositor_internal.h"
 #include "memoria_operor/memoria_operor.h"
 
+#if COMPOSITOR_VECTOR
+// the forms of the lanes at any address, for a load and a store
+EMBED_RAW_TYPE(CompositorBytes, BlendBytesRaw);
+EMBED_RAW_TYPE(CompositorDeeps, BlendDeepsRaw);
+EMBED_RAW_TYPE(CompositorPair, BlendPairRaw);
+EMBED_RAW_TYPE(CompositorWide, BlendWideRaw);
+#endif
+
 typedef struct
 {
     embed_u32 *target;
@@ -171,16 +179,14 @@ void compositor_blend_row(const CompositorBlendCfg *args)
     const CompositorWide dark = blend_wide_four(row.dark);
     for (; (at + 4u) <= row.count; at += 4u)
     {
-        CompositorBytes target;
-        CompositorBytes source;
-        __builtin_memcpy(&target, row.target + at, EMBED_SIZEOF(target));
-        __builtin_memcpy(&source, row.source + at, EMBED_SIZEOF(source));
+        const CompositorBytes target = *(const BlendBytesRaw *)(row.target + at);
+        CompositorBytes source = *(const BlendBytesRaw *)(row.source + at);
         if (row.tinted)
         {
             source = blend_tinted_four(source, light, dark);
         }
         const CompositorBytes made = blend_four(target, source, row.mode);
-        __builtin_memcpy(row.target + at, &made, EMBED_SIZEOF(made));
+        *(BlendBytesRaw *)(row.target + at) = made;
     }
 #endif
     blend_rest(&row, at);
@@ -228,12 +234,10 @@ EMBED_INLINE embed_u32 blend_deep_lanes(const CompositorDeepCfg *args, const emb
     embed_u32 at = 0u;
     for (; (at + 2u) <= count; at += 2u)
     {
-        CompositorDeeps target;
-        CompositorPair pair;
-        __builtin_memcpy(&target, args->deep + at, EMBED_SIZEOF(target));
-        __builtin_memcpy(&pair, source + at, EMBED_SIZEOF(pair));
+        const CompositorDeeps target = *(const BlendDeepsRaw *)(args->deep + at);
+        const CompositorPair pair = *(const BlendPairRaw *)(source + at);
         const CompositorDeeps made = compositor_deep_two(target, pair, mode);
-        __builtin_memcpy(args->deep + at, &made, EMBED_SIZEOF(made));
+        *(BlendDeepsRaw *)(args->deep + at) = made;
     }
     return at;
 }
@@ -287,10 +291,9 @@ void compositor_deep_row(const CompositorDeepCfg *args)
         const CompositorWide dark = blend_wide_four(dark_lit);
         for (; (at + 4u) <= count; at += 4u)
         {
-            CompositorBytes pixels;
-            __builtin_memcpy(&pixels, args->source + from + at, EMBED_SIZEOF(pixels));
+            CompositorBytes pixels = *(const BlendBytesRaw *)(args->source + from + at);
             pixels = blend_tinted_four(pixels, light, dark);
-            __builtin_memcpy(tinted + at, &pixels, EMBED_SIZEOF(pixels));
+            *(BlendBytesRaw *)(tinted + at) = pixels;
         }
 #endif
         for (; at < count; at += 1u)
@@ -308,15 +311,13 @@ void compositor_deep_opaque(embed_u64 *deep, const embed_u32 *source, embed_u64 
     embed_u32 at = 0u;
 #if COMPOSITOR_VECTOR
     const embed_u64 two[2] = {left, left};
-    CompositorDeeps lefts;
-    __builtin_memcpy(&lefts, two, EMBED_SIZEOF(lefts));
+    const CompositorDeeps lefts = *(const BlendDeepsRaw *)two;
     for (; (at + 2u) <= count; at += 2u)
     {
-        CompositorPair pair;
-        __builtin_memcpy(&pair, source + at, EMBED_SIZEOF(pair));
+        const CompositorPair pair = *(const BlendPairRaw *)(source + at);
         // a lane of a byte times 256 has its low bits clear, and the sum with 1 does not wrap
         const CompositorDeeps made = (__builtin_convertvector(pair, CompositorDeeps) << (unsigned short)8u) + lefts;
-        __builtin_memcpy(deep + at, &made, EMBED_SIZEOF(made));
+        *(BlendDeepsRaw *)(deep + at) = made;
     }
 #endif
     for (; at < count; at += 1u)
@@ -344,14 +345,12 @@ void compositor_deep_color(embed_u64 *deep, embed_u32 color, embed_u32 count)
     }
 #if COMPOSITOR_VECTOR
     const embed_u32 two[2] = {color, color};
-    CompositorPair pair;
-    __builtin_memcpy(&pair, two, EMBED_SIZEOF(pair));
+    const CompositorPair pair = *(const BlendPairRaw *)two;
     for (; (at + 2u) <= count; at += 2u)
     {
-        CompositorDeeps target;
-        __builtin_memcpy(&target, deep + at, EMBED_SIZEOF(target));
+        const CompositorDeeps target = *(const BlendDeepsRaw *)(deep + at);
         const CompositorDeeps made = compositor_deep_two(target, pair, COMPOSITOR_NORMAL);
-        __builtin_memcpy(deep + at, &made, EMBED_SIZEOF(made));
+        *(BlendDeepsRaw *)(deep + at) = made;
     }
 #endif
     for (; at < count; at += 1u)
@@ -366,13 +365,12 @@ void compositor_deep_row_rounded(const embed_u64 *deep, embed_u32 *pixels, embed
 #if COMPOSITOR_VECTOR
     for (; (at + 4u) <= count; at += 4u)
     {
-        CompositorWide channels;
-        __builtin_memcpy(&channels, deep + at, EMBED_SIZEOF(channels));
+        const CompositorWide channels = *(const BlendWideRaw *)(deep + at);
         // The add of a half can wrap a sum past 65407, and that sum is a byte of 255. The compare is all ones there
         const CompositorWide lifted = channels + (unsigned short)128u;
         const CompositorWide whole = (lifted | (CompositorWide)(lifted < channels)) >> (unsigned short)8u;
         const CompositorBytes bytes = __builtin_convertvector(whole, CompositorBytes);
-        __builtin_memcpy(pixels + at, &bytes, EMBED_SIZEOF(bytes));
+        *(BlendBytesRaw *)(pixels + at) = bytes;
     }
 #endif
     for (; at < count; at += 1u)

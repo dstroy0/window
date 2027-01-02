@@ -37,7 +37,7 @@ embed_u64 compositor_kept_digest(const CompositorDigestCfg *args)
     for (; (at + EMBED_SIZEOF(lane)) <= args->count; at += EMBED_SIZEOF(lane))
     {
         embed_u64 word[4];
-        __builtin_memcpy(word, bytes + at, EMBED_SIZEOF(word));
+        EMBED_CALL(memor.cpy, MemoriaCfg, .dst = word, .src = bytes + at, .bytes = EMBED_SIZEOF(word));
         for (embed_u32 one = 0u; one < 4u; one += 1u)
         {
             lane[one] = kept_round(lane[one], word[one]);

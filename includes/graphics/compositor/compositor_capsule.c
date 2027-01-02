@@ -215,6 +215,9 @@ EMBED_INLINE embed_u32 capsule_share_one(const CapsuleRow *row, const CapsuleRun
 typedef float CapsuleFloats EMBED_VECTOR(16);
 typedef embed_i32 CapsuleInts EMBED_VECTOR(16);
 typedef unsigned short CapsuleShorts EMBED_VECTOR(8);
+// the forms of the lanes at any address, for a load and a store
+EMBED_RAW_TYPE(CompositorBytes, CapsuleBytesRaw);
+EMBED_RAW_TYPE(CompositorDeeps, CapsuleDeepsRaw);
 
 EMBED_INLINE CapsuleFloats capsule_splat(float value)
 {
@@ -320,7 +323,7 @@ static embed_u32 capsule_lanes(const CapsuleRow *row, const CapsuleRun *run, emb
     {
         const CapsuleWays ways = capsule_ways(run->beside_step, run->along_step, made);
         const CompositorBytes pixels = capsule_covered(row->color, capsule_shares(row, &fours, &ways, at + made));
-        __builtin_memcpy(row->pixels + at + made, &pixels, EMBED_SIZEOF(pixels));
+        *(CapsuleBytesRaw *)(row->pixels + at + made) = pixels;
     }
     return made;
 }
@@ -491,16 +494,14 @@ static void capsule_deep_drawn(const CompositorDrawCfg *args, const CapsuleLine 
         {
             embed_u64 *const place = deep + (four * 4u);
             const CompositorBytes pixels = capsule_covered(color, capsule_shares(&row, &run, &ways[four], four * 4u));
-            CompositorDeeps low;
-            CompositorDeeps high;
-            __builtin_memcpy(&low, place, EMBED_SIZEOF(low));
-            __builtin_memcpy(&high, place + 2u, EMBED_SIZEOF(high));
+            CompositorDeeps low = *(const CapsuleDeepsRaw *)place;
+            CompositorDeeps high = *(const CapsuleDeepsRaw *)(place + 2u);
             low = compositor_deep_two(low, __builtin_shufflevector(pixels, pixels, 0, 1, 2, 3, 4, 5, 6, 7),
                                       COMPOSITOR_NORMAL);
             high = compositor_deep_two(high, __builtin_shufflevector(pixels, pixels, 8, 9, 10, 11, 12, 13, 14, 15),
                                        COMPOSITOR_NORMAL);
-            __builtin_memcpy(place, &low, EMBED_SIZEOF(low));
-            __builtin_memcpy(place + 2u, &high, EMBED_SIZEOF(high));
+            *(CapsuleDeepsRaw *)place = low;
+            *(CapsuleDeepsRaw *)(place + 2u) = high;
         }
         deep += args->stride;
     }

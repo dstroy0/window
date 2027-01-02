@@ -32,11 +32,12 @@ typedef struct
 #if COMPOSITOR_VECTOR
 // the four channels of one pixel
 typedef unsigned char BlurPixel EMBED_VECTOR(4);
+// the lanes at any address, for a load and a store
+EMBED_RAW_TYPE(BlurPixel, BlurPixelRaw);
 
 EMBED_INLINE CompositorWords blur_spread(embed_u32 pixel)
 {
-    BlurPixel bytes;
-    __builtin_memcpy(&bytes, &pixel, EMBED_SIZEOF(bytes));
+    const BlurPixel bytes = *(const BlurPixelRaw *)&pixel;
     return __builtin_convertvector(bytes, CompositorWords);
 }
 
@@ -52,7 +53,7 @@ EMBED_INLINE CompositorWords blur_box_span(const BoxCtx *args, CompositorWords s
     for (embed_u32 at = first; at < end; at += 1u)
     {
         const BlurPixel made = __builtin_convertvector(((sum * scale) + 32768u) >> 16u, BlurPixel);
-        __builtin_memcpy(to, &made, EMBED_SIZEOF(made));
+        *(BlurPixelRaw *)to = made;
         to += 1u;
         sum = enters ? (sum + blur_spread(from[at + reach + 1u])) : sum;
         sum = leaves ? (sum - blur_spread(from[at - reach])) : sum;

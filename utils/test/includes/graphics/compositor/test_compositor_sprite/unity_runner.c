@@ -5,6 +5,7 @@
 #include "../../../window_check.h"
 #include "graphics/compositor/compositor.h"
 #include "graphics/compositor/compositor_internal.h"
+#include "memoria_operor/memoria_operor.h"
 
 /*=======External Functions This Runner Calls=====*/
 extern void setUp(void);
@@ -87,7 +88,7 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
   }
 #endif
   UnityBegin("utils/test/includes/graphics/compositor/test_compositor_sprite/test_compositor_sprite.c");
-  run_test(test_compositor_sprite_checks, "test_compositor_sprite_checks", 589);
+  run_test(test_compositor_sprite_checks, "test_compositor_sprite_checks", 590);
 
   return UNITY_END();
 }
