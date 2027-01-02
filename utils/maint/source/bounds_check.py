@@ -10,8 +10,10 @@
 # A function that returns such a count gives an open length too. That is so for a function of this repository or of its
 # deps, by its own name or by its member of a table.
 #
-# A call has its record as &(MemoriaCfg){...}, or through EMBED_CALL as the words after MemoriaCfg. The check reads both.
-# A copy in a third form ends the run with 1, as the check cannot read it.
+# A call has its record as &(MemoriaCfg){...}, or through EMBED_CALL as the words after MemoriaCfg. It can also have the
+# address of a record that its function sets once, where it declares it. The check reads all three. Such a record can be far
+# from the call, and the check takes no types from it: its copy needs a row each time. A copy in a fourth form ends the run
+# with 1, as the check cannot read it.
 #
 # clang's own reading of each .c gives the type of the place and of the text. An array that goes into an array no smaller
 # passes. A literal that its place holds passes too. Every other copy needs a row of bounds_read.tsv. A copy in a file of
@@ -66,6 +68,8 @@ READ = os.path.join(ROOT, "utils", "maint", "source", "bounds_read.tsv")
 DATABASE = os.path.join(ROOT, "build", "bounds", "compile_commands.json")
 COPY = re.compile(r"\bmemor\.(?:cpy|move_up|move_down)\s*[(,]")
 START = re.compile(r"memor\.(?:cpy|move_up|move_down)(?:\(\s*&\(MemoriaCfg\)\s*\{|\s*,\s*MemoriaCfg\s*,)")
+# a copy whose call has the address of a record with a name
+NAMED = re.compile(r"\bmemor\.(?:cpy|move_up|move_down)\(\s*&\s*(\w+)\s*\)")
 FIELD = re.compile(r"\.(dst|src|bytes)\s*=\s*")
 UNBOUNDED = re.compile(r"cellul\.len(?:\(\s*&\(CatenaFinitaCfg\)\s*\{|\s*,\s*CatenaFinitaCfg\s*,)[^{};]*\.cap\s*=\s*"
                        r"(?:POOL_BYTES|PLATFORM_TEXT_TO_TERMINATOR)\b")
@@ -265,10 +269,27 @@ def counts(returned):
     return not re.search(r"[<>=!]=|&&|\|\||(?<![-<>])[<>](?![<>])|!", returned)
 
 
+def named_records(text):
+    """each copy whose call has the address of a record with a name: where the call starts, and the record's words. The
+    function of the call declares the record with them, and it changes none of them before the call"""
+    found = []
+    for match in NAMED.finditer(text):
+        _, start, _ = function_of(text, match.start())
+        name = match.group(1)
+        before = text[start:match.start()]
+        records = list(re.finditer(r"\bMemoriaCfg\s+%s\s*=\s*(?:\(MemoriaCfg\)\s*)?\{" % name, before))
+        if records:
+            after = before[records[-1].end():]
+            words = balanced(after, 0)
+            if not re.search(r"\b%s\s*(?:\.|=(?!=)|->)" % name, after[len(words):]):
+                found.append((match.start(), words))
+    return found
+
+
 def unread_forms(path, text):
     """the place of each copy in `text` whose form the check does not read"""
     text = code(text)
-    starts = {match.start() for match in START.finditer(text)}
+    starts = {match.start() for match in START.finditer(text)} | {start for start, _ in named_records(text)}
     return ["%s:%d" % (path, text.count("\n", 0, match.start()) + 1) for match in COPY.finditer(text)
             if match.start() not in starts]
 
@@ -277,20 +298,23 @@ def copies_of(path, text, lengths):
     """each copy of the file `path`, which holds `text`, whose bytes count a text without bound"""
     whole, text = text, code(text)
     found, seen = [], {}
-    for match in START.finditer(text):
-        copy = fields(balanced(text, match.end()))
+    # each call with its record, and where the search for the call's end begins
+    calls = [(match.start(), balanced(text, match.end()), match.end()) for match in START.finditer(text)]
+    calls += [(start, words, start) for start, words in named_records(text)]
+    for begun, words, after in sorted(calls):
+        copy = fields(words)
         if not {"dst", "src", "bytes"} <= set(copy):
             continue
-        function, start, static = function_of(text, match.start())
-        if not unbounded(copy["bytes"], text, start, match.start(), lengths):
+        function, start, static = function_of(text, begun)
+        if not unbounded(copy["bytes"], text, start, begun, lengths):
             continue
         same = (function, squash(copy["dst"]), squash(copy["src"]))
         seen[same] = seen.get(same, 0) + 1
         # The function's text from its head to the copy's end, with its comments, its white space left out. A read of the
         # copy rests on it, since a check that bounds the copy comes before it
-        end = text.find(";", match.end())
+        end = text.find(";", after)
         digest = hashlib.sha256(squash(whole[start:end]).encode("utf-8")).hexdigest()[:16]
-        found.append({"path": path, "line": text.count("\n", 0, match.start()) + 1, "function": function,
+        found.append({"path": path, "line": text.count("\n", 0, begun) + 1, "function": function,
                       "dst": copy["dst"], "src": copy["src"], "order": seen[same], "digest": digest, "static": static})
     return found
 
@@ -454,6 +478,13 @@ def proved():
     for number, length in enumerate(("shut_length(text)", "(embed_word)open_is(text)")):
         added("shut_%d" % number, "", length, "none")
     added("bound", "    const embed_word size = cellul.len(&(CatenaFinitaCfg){.src = text, .cap = 8u});\n", "size", "none")
+    # a record with a name, which each of two calls gets by its address. Its count is open in one, and has a bound in the other
+    for name, cap, want in (("open", "POOL_BYTES", "row"), ("shut", "8u", "none")):
+        function = "record_" + name
+        source += ("void %s(char *out, const char *text)\n{\n    const embed_word size = cellul.len(&(CatenaFinitaCfg){.src = text, "
+                   ".cap = %s});\n    const MemoriaCfg held = {.dst = out, .src = text, .bytes = size};\n    if (out < text)\n    {\n"
+                   "        memor.move_down(&held);\n    }\n    else\n    {\n        memor.move_up(&held);\n    }\n}\n") % (function, cap)
+        functions[function] = want
     lengths = lengths_of([source])
     if lengths != {"open_length", "open_length_more", "open_lengths.of"}:
         faults.append("the functions that return an open length are " + ", ".join(sorted(lengths)))
@@ -461,7 +492,13 @@ def proved():
     source += "// a word on memor.cpy, or on /* memor.move_up(\nconst char *const marks = \"// /*\";\n"
     form = "void third(const MemoriaCfg *copy)\n{\n    memor.cpy(copy);\n}\n"
     if unread_forms("proof", source) or (unread_forms("proof", source + form) != ["proof:%d" % (source.count("\n") + 3)]):
-        faults.append("a copy in a third form is not found, or one in a known form is")
+        faults.append("a copy in a fourth form is not found, or one in a known form is")
+    form = "void changed(char *out, const char *text, embed_word size)\n{\n    MemoriaCfg held = {.dst = out, .src = text, .bytes = 1u};\n" \
+           "    held.bytes = size;\n    memor.cpy(&held);\n}\n"
+    if unread_forms("proof", form) != ["proof:5"]:
+        faults.append("a record that its function changes before the call is not found")
+    if sum(copy["function"] == "record_open" for copy in copies_of("proof", source, lengths)) != 2:
+        faults.append("two calls with one record are not two copies")
     copies = typed(("bounds_proof.c", ["-std=c11"], copies_of("bounds_proof.c", source, lengths)), source)
     faults += sorted({"clang does not read it: " + copy["error"] for copy in copies if "error" in copy})
     got = {copy["function"]: "fits" if fits(copy) else "row" for copy in copies}

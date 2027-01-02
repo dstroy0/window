@@ -182,6 +182,9 @@ def host_target():
                                                   "-Xlinker", "/MANIFEST:EMBED", "-Xlinker", "/MANIFESTINPUT:" + manifest.replace("\\", "/")]
     machine = os.uname().machine
     if sys.platform == "darwin":
+        # a program of iOS runs in the simulator, which utils/test/ios/ios_suites.sh names
+        if os.environ.get("ORIOR_SUITES_TARGET"):
+            return os.environ["ORIOR_SUITES_TARGET"], "", ["-lpthread", "-lm"]
         return machine + "-apple-darwin", "", ["-lpthread", "-lm", "-framework", "CoreServices", "-framework", "Security"]
     # a program of Linux is static with no C library, as ui/cli/build.sh links it: linux_runtime.c gives its entry
     if os.environ.get("ORIOR_SUITES_TARGET"):
@@ -336,9 +339,12 @@ def sanitize_env(sanitize, report_path, env):
 def coverage_words(root):
     """The compile and link flags of a suite built for coverage, matching ORIOR_COVERAGE in ui/cli/build.sh. The objects
     of MMgr are bitcode in each build, and the linker of link_words reads them. At -O0 an inline call that no path
-    makes stays, and its function is in no library."""
+    makes stays, and its function is in no library.
+
+    With the marks of the life of a local, clang sends each early return of a scope through a switch of its own. One side
+    of that switch never runs, and no case can count it. The build thus leaves the marks out."""
     linker = [word for word in link_words(root) if not word.startswith("-flto")]
-    return ["-O1", "-g", "--coverage", "-fprofile-update=atomic", *linker]
+    return ["-O1", "-g", "--coverage", "-fprofile-update=atomic", "-Xclang", "-disable-lifetime-markers", *linker]
 
 
 def run_folder(root, build_suffix):
@@ -658,11 +664,29 @@ def child_count_words(library):
     return ["-Wl,--wrap=" + call for call in calls] if all(b"__wrap_" + call.encode() in held for call in calls) else []
 
 
+# The checks of Linux that build programs of their own: the platform as a shared library, and a program that names a driver.
+# Each is utils/test/<name>/<name>.sh, and builds under build/<name>/
+LINUX_CHECKS = ("linux_library", "linux_loader")
+
+
+def linux_checks_counted(root):
+    """Each check of Linux built with counters and run. Answers the names of those that failed, and none elsewhere."""
+    failing = []
+    for name in LINUX_CHECKS if sys.platform.startswith("linux") else ():
+        script = os.path.join(root, "utils", "test", name, name + ".sh")
+        if os.path.isfile(script):
+            ended = subprocess.run(["bash", script], cwd=root, env=dict(suite_env(), ORIOR_COVERAGE="1"), check=False)
+            if ended.returncode != 0:
+                failing.append(name)
+    return failing
+
+
 def coverage_folders(root, target):
     """The folders that hold a coverage build's objects and programs, where each writes its .gcno and .gcda. They are
     the CLI's, that of the library of a repository with no command line (suite_library.sh), its suites' and the window's
-    checks' (utils/test/src/ui/gui/gui_test.sh)."""
-    return [os.path.join(root, "build", "cli", target + COVERAGE), os.path.join(root, "build", "suites", target + COVERAGE), run_folder(root, COVERAGE), os.path.join(root, "build", "gui_test" + COVERAGE)]
+    checks' (utils/test/src/ui/gui/gui_test.sh). Then come those of the checks of Linux (LINUX_CHECKS)."""
+    checks = [os.path.join(root, "build", name, target + COVERAGE) for name in LINUX_CHECKS]
+    return [os.path.join(root, "build", "cli", target + COVERAGE), os.path.join(root, "build", "suites", target + COVERAGE), run_folder(root, COVERAGE), os.path.join(root, "build", "gui_test" + COVERAGE), *checks]
 
 
 def coverage_built(root, names, library_built):
@@ -732,6 +756,8 @@ def coverage_ran(root, names):
         failures += ran_failures
         if failed:
             failing.append(name)
+    # a run of all the suites counts the checks of Linux too
+    failing += [] if names else linux_checks_counted(root)
     return totals_printed(len(suites), tests, failures, failing)
 
 

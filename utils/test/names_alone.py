@@ -37,11 +37,17 @@ OTHER_KITS = ("_avx2.c", "bar0_driver.c", "lng_lift.c", "tables_intercept.c")
 # check compiles it for that processor alone
 UNITS = {"scan_avx512.c": ("x86_64", ["-mavx512f", "-mavx512bw"]), "scan_neon.c": ("aarch64", []),
          "scan_sve.c": ("aarch64", ["-march=armv8.2-a+sve"])}
+# The phones and the consoles. Each source compiles for them with no header of the system, and no compiler names the Switch
+BARE = ("-android", "-apple-ios", "-scei-ps4", "-sie-ps5", "-none-elf")
+NAMED = {"aarch64-none-elf": ["-D__SWITCH__"]}
+# the headers that declare the names of a library of the system, which no source here defines
+SYSTEM_HEADERS = ("macos_library.h",)
 # a comment of either kind, in which a word before a bracket declares nothing
 COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 
-# The calls of macOS that its sources make through libSystem. A header of these parts uses each word for a call of its own
-SYSTEM = {"darwin": {"open", "close", "read", "write"}}
+# The calls of Apple's systems that the sources make through libSystem. A header of these parts uses each word for a call
+# of its own
+SYSTEM = {"-apple-": {"open", "close", "read", "write"}}
 
 
 def this_machine():
@@ -65,7 +71,7 @@ def declared():
     for part in PARTS:
         for at, _, files in os.walk(os.path.join(part, "includes")):
             for name in files:
-                if name.endswith(".h"):
+                if name.endswith(".h") and name not in SYSTEM_HEADERS:
                     with open(os.path.join(at, name), encoding="utf-8", errors="replace") as handle:
                         names |= set(re.findall(r"\b([a-z]\w+)\s*\(", COMMENT.sub(" ", handle.read())))
     return names
@@ -90,11 +96,12 @@ def check(target, headers, given):
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
     listed = sources(target)
+    bare = ["-ffreestanding", "-nostdlibinc", *NAMED.get(target, [])] if any(word in target for word in BARE) else []
 
     def one(item):
         number, source = item
         made = os.path.join(out, "%d.o" % number)
-        words = [os.environ.get("CC", "clang"), "--target=" + target, *WORDS, *UNITS.get(os.path.basename(source), ("", []))[1]] + [word for folder in FOLDERS for word in ("-I", folder)]
+        words = [os.environ.get("CC", "clang"), "--target=" + target, *bare, *WORDS, *UNITS.get(os.path.basename(source), ("", []))[1]] + [word for folder in FOLDERS for word in ("-I", folder)]
         built = subprocess.run(words + ["-c", "-o", made, source], capture_output=True, text=True, check=False)
         if built.returncode:
             return source, None, built.stderr
@@ -103,7 +110,7 @@ def check(target, headers, given):
 
     with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 4) - 2)) as pool:
         read = list(pool.map(one, enumerate(listed)))
-    plain = (lambda name: name[1:] if name.startswith("_") else name) if "darwin" in target else (lambda name: name)
+    plain = (lambda name: name[1:] if name.startswith("_") else name) if "-apple-" in target else (lambda name: name)
     refused = [(source, why) for source, names, why in read if names is None]
     defined = {plain(name) for _, names, _ in read for kind, name in names or () if kind not in ("U", "w", "v")}
     called = {}

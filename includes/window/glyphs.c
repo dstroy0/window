@@ -828,18 +828,20 @@ static const RasterMask *glyphs_pen_masked(const GlyphsCtx *args)
 }
 
 // The outline of `glyph` of `font` at `size_64ths` 64ths of a pixel an em, into the contours of the glyphs. The outline
-// moves right a quarter of a pixel for each place of `phase`
-static void glyphs_outlined(const Font *font, unsigned int glyph, unsigned int size_64ths, unsigned int phase)
+// moves right a quarter of a pixel for each place of `phase`. The result is 1, or 0 where the outline lacks a part
+static int glyphs_outlined(const Font *font, unsigned int glyph, unsigned int size_64ths, unsigned int phase)
 {
     FontContours *const contours = s_glyphs.contours;
     contours->points = 0u;
     contours->contours = 0u;
     contours->matrices = 0u;
+    contours->refused = 0u;
     // the em of a font has 16 bits, and a size has far fewer than 32
     const embed_i64 over = 64LL * (embed_i64)font->units;
     const FontMatrix matrix = {.a = size_64ths, .d = size_64ths, .e = ((embed_i64)phase * over) / 4LL, .over = over};
     EMBED_CALL(font_glyph_matrix.outline, FontGlyphMatrixCfg, .font = font, .glyph = glyph, .matrix = &matrix,
                .depth = 0u, .out = contours);
+    return contours->refused == 0u;
 }
 
 const RasterMask *window_glyph(const GlyphsFaceLetterCfg *args)
@@ -870,7 +872,10 @@ const RasterMask *window_glyph(const GlyphsFaceLetterCfg *args)
     CachedGlyph made;
     memor.set(&(MemoriaCfg){.dst = &made, .val = 0, .bytes = EMBED_SIZEOF(made)});
     CachedGlyph *const entry = &made;
-    glyphs_outlined(font, glyph, size_64ths, args->phase & 3u);
+    if (!glyphs_outlined(font, glyph, size_64ths, args->phase & 3u))
+    {
+        return EMBED_NULL;
+    }
     // A glyph at an exact size draws a page as a printed page shows it, with the least dark. A glyph at a whole size
     // takes the dark of its size
     const unsigned int reach = exact ? DARKEN_MIN : EMBED_CALL(glyphs_darkening, GlyphsCtx, .size = size);
@@ -922,7 +927,10 @@ embed_u32 glyph_bake(const GlyphsBakeCfg *args)
     }
     const Font *const font = &glyphs->face[had];
     const GlyphAdvance advance = glyphs_font_advance(font, glyph, args->size * 64u);
-    glyphs_outlined(font, glyph, args->size * 64u, phase);
+    if (!glyphs_outlined(font, glyph, args->size * 64u, phase))
+    {
+        return COMPOSITOR_NO_GLYPH;
+    }
     const unsigned int reach = EMBED_CALL(glyphs_darkening, GlyphsCtx, .size = args->size);
     FontMask measured;
     EMBED_CALL(font_contours.rasterize, FontContoursCfg, .contours = glyphs->contours, .reach = (embed_i32)reach,
