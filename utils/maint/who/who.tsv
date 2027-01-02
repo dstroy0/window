@@ -810,3 +810,9 @@ number	source
 0x0329	utils/test/includes/window/test_top_menu/test_top_menu.c
 0x032a	utils/test/includes/window/test_top_menu/unity_runner.c
 0x032b	utils/test/support/sanitize_main.c
+0x032c	includes/platform/posix/ios/ios_pad.c
+0x032d	includes/platform/posix/ios/ios_pad.h
+0x032e	includes/platform/posix/ios/ios_runtime.h
+0x032f	includes/platform/posix/ios/ios_window.c
+0x0330	utils/test/includes/window/test_window_frame/test_window_frame.c
+0x0331	utils/test/includes/window/test_window_frame/unity_runner.c

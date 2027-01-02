@@ -19,11 +19,14 @@
 #include "base/callback_cfg/callback_cfg.h"
 #include "base/system_calls/system_calls.h"
 #include "cellularum_laboro/cellularum_laboro.h"
+#include "embed_atomic.h"
 #include "ios_pad.h"
 #include "ios_runtime.h"
 #include "memoria_operor/memoria_operor.h"
 #include "platform/platform.h"
 #include "text/messages/messages.h"
+
+#include <mach/mach_time.h>
 
 // The calls and the name of a note that UIKit exports. A C file cannot read the headers of UIKit, which are
 // Objective-C
@@ -74,6 +77,7 @@ extern id const UIAccessibilityReduceMotionStatusDidChangeNotification;
 
 // the refreshes of the screen in a second where the screen does not say
 #define IOS_RATE 60L
+#define IOS_NANOSECONDS 1000000000.0
 // the longest side of a screen of an iPad in pixels, for a system that does not say
 #define IOS_SIDE_MOST 2752u
 // the light scheme, as the traits of a view number it
@@ -99,6 +103,10 @@ struct System
 // the one window of the program
 static System s_system;
 static CGColorSpaceRef s_color_space;
+// The time of the next refresh of the screen and the time between two, in ticks of the clock of mach. Both are 0 before
+// the first refresh
+static embed_atomic_word s_refresh_next;
+static embed_atomic_word s_refresh_period;
 static int s_begun;
 
 typedef struct
@@ -154,8 +162,8 @@ static void ios_sized(System *system)
 }
 
 // The raster given to the layer of the view as an image. The image has the sides of the client, and a row of the raster
-// can be wider. The pixels are 0xAARRGGBB words, a BGRA pixel each in memory. The flush copies them, and the program
-// can write the next frame after it
+// can be wider. The pixels are 0xAARRGGBB words, a BGRA pixel each in memory. The layer keeps the image past this call,
+// and the program writes its next frame into the same pages. Thus the image has a copy of the pixels
 static void ios_shown(const System *system)
 {
     const Raster *const raster = &system->displayed;
@@ -167,8 +175,14 @@ static void ios_shown(const System *system)
         return;
     }
     const embed_word row_bytes = (embed_word)raster->width * EMBED_SIZEOF(Color);
-    const CGDataProviderRef provider =
-        CGDataProviderCreateWithData(EMBED_NULL, raster->pixels, row_bytes * height, EMBED_NULL);
+    // the bytes of a screen are far inside a CFIndex
+    const CFDataRef pixels = CFDataCreate(EMBED_NULL, (const UInt8 *)raster->pixels, (CFIndex)(row_bytes * height));
+    if (pixels == EMBED_NULL)
+    {
+        return;
+    }
+    const CGDataProviderRef provider = CGDataProviderCreateWithCFData(pixels);
+    CFRelease(pixels);
     const CGImageRef image = CGImageCreate(width, height, 8u, 32u, row_bytes, s_color_space,
                                            kCGBitmapByteOrder32Little | (CGBitmapInfo)kCGImageAlphaNoneSkipFirst,
                                            provider, EMBED_NULL, false, kCGRenderingIntentDefault);
@@ -403,6 +417,31 @@ static BOOL ios_yes(id self, SEL command)
     return YES;
 }
 
+// The ticks of the clock of mach in `seconds` of it. A count past the life of a device is far inside 53 bits, and a
+// double holds it whole
+static embed_atomic_word_value ios_ticks(double seconds)
+{
+    mach_timebase_info_data_t base = {0u, 0u};
+    if ((mach_timebase_info(&base) != 0) || (base.numer == 0u) || (seconds <= 0.0))
+    {
+        return 0u;
+    }
+    return (embed_atomic_word_value)((seconds * IOS_NANOSECONDS * (double)base.denom) / (double)base.numer);
+}
+
+// The link of the display fires at a refresh. It stores the time of the next one and the time between two, for
+// system_refresh_wait
+static void ios_view_refreshed(id self, SEL command, id link)
+{
+    (void)self;
+    (void)command;
+    const double next = ios_double(link, "targetTimestamp");
+    EMBED_CALL(embed_atomic_word_table.store, EmbedAtomicWordStoreCfg, .word = &s_refresh_period,
+               .value = ios_ticks(next - ios_double(link, "timestamp")));
+    EMBED_CALL(embed_atomic_word_table.store, EmbedAtomicWordStoreCfg, .word = &s_refresh_next,
+               .value = ios_ticks(next));
+}
+
 // UIKit lays the view out at its first size, and at each change of its size or of its screen
 static void ios_view_laid(id self, SEL command)
 {
@@ -445,6 +484,13 @@ static void ios_scene_connected(id self, SEL command, id scene, id session, id o
         ios_send(ios_class("NSNotificationCenter"), "defaultCenter"), ios_selector("addObserver:selector:name:object:"),
         system->view, ios_selector("motionChanged:"), UIAccessibilityReduceMotionStatusDidChangeNotification,
         (id)EMBED_NULL);
+    const id link = ((id (*)(id, SEL, id, SEL))objc_msgSend)(ios_class("CADisplayLink"),
+                                                             ios_selector("displayLinkWithTarget:selector:"),
+                                                             system->view, ios_selector("refreshed:"));
+    // Explicit cast takes the mode of Core Foundation as the string of Foundation that it is
+    ((void (*)(id, SEL, id, id))objc_msgSend)(link, ios_selector("addToRunLoop:forMode:"),
+                                              ios_send(ios_class("NSRunLoop"), "mainRunLoop"),
+                                              (id)kCFRunLoopCommonModes);
     (void)ios_send(system->window, "makeKeyAndVisible");
     (void)ios_send(system->view, "becomeFirstResponder");
 }
@@ -568,6 +614,7 @@ static void ios_begin(void)
     ios_method(view, "canBecomeFirstResponder", (IMP)ios_yes, "B@:");
     ios_method(view, "layoutSubviews", (IMP)ios_view_laid, "v@:");
     ios_method(view, "traitCollectionDidChange:", (IMP)ios_view_motion, "v@:@");
+    ios_method(view, "refreshed:", (IMP)ios_view_refreshed, "v@:@");
     ios_method(view, "motionChanged:", (IMP)ios_view_motion, "v@:@");
     ios_method(view, "touchesBegan:withEvent:", (IMP)ios_view_touch_down, "v@:@@");
     ios_method(view, "touchesMoved:withEvent:", (IMP)ios_view_touch_moved, "v@:@@");
@@ -694,8 +741,20 @@ void system_wake(const SystemCfg *args)
 
 int system_refresh_wait(void)
 {
-    // the layer gives no wait for the refresh of the screen, and the caller paces itself
-    return 0;
+    // The link of the display rests while the app is off the screen. Thus the wait is for a time that the last refresh
+    // gives, and never for the link. The next refresh is a whole count of periods after the last time
+    const embed_atomic_word_value last =
+        EMBED_CALL(embed_atomic_word_table.load, EmbedAtomicWordLoadCfg, .word = &s_refresh_next);
+    const embed_atomic_word_value period =
+        EMBED_CALL(embed_atomic_word_table.load, EmbedAtomicWordLoadCfg, .word = &s_refresh_period);
+    if ((last == 0u) || (period == 0u))
+    {
+        return 0;
+    }
+    const embed_atomic_word_value now = mach_absolute_time();
+    const embed_atomic_word_value next = (now < last) ? last : (last + ((((now - last) / period) + 1u) * period));
+    // the two words can come from two rates of the screen, and one period bounds the wait
+    return mach_wait_until(((next - now) < period) ? next : (now + period)) == 0;
 }
 
 // the system shows the icon of the app, which its bundle holds
