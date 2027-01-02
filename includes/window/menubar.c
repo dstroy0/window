@@ -73,8 +73,8 @@ EMBED_INLINE int menubar_title_width(const MenubarCtx *args)
     unsigned long long length = 0ULL;
     const char *const text =
         EMBED_CALL(menubar_title_text, MenubarCtx, .menubar = args->menubar, .title = args->title, .length = &length);
-    return (int)arith_round_f32(EMBED_CALL(glyphs_face_size.text_width, GlyphsFaceSizeCfg, .face = FACE_HEAD,
-                                           .size = size, .text = text, .length = length)) +
+    return GLYPHS_ROUND(EMBED_CALL(glyphs_face_size.text_width_fixed, GlyphsFaceSizeCfg, .face = FACE_HEAD,
+                                   .size = size, .text = text, .length = length)) +
            (2 * EMBED_CALL(window_frame_pixels.scale, FramePixelsCfg, .pixels = TITLE_PAD, .scale = scale));
 }
 
@@ -146,16 +146,16 @@ static void menubar_menu_position(const MenubarCtx *args)
         {
             continue;
         }
-        const float label = EMBED_CALL(
-            glyphs_face_size.text_width, GlyphsFaceSizeCfg, .face = FACE_HEAD, .size = size, .text = row.label,
+        const GlyphsFixed label = EMBED_CALL(
+            glyphs_face_size.text_width_fixed, GlyphsFaceSizeCfg, .face = FACE_HEAD, .size = size, .text = row.label,
             .length = cellul.len(&(CatenaFinitaCfg){.src = row.label, .cap = LABEL_MAX_LEN}));
-        const float right =
+        const GlyphsFixed right =
             (row.list != 0u)
-                ? (float)EMBED_CALL(window_frame_pixels.scale, FramePixelsCfg, .pixels = 8, .scale = scale)
-                : EMBED_CALL(glyphs_face_size.text_width, GlyphsFaceSizeCfg, .face = FACE_CODE, .size = keys_size,
+                ? GLYPHS_FIXED(EMBED_CALL(window_frame_pixels.scale, FramePixelsCfg, .pixels = 8, .scale = scale))
+                : EMBED_CALL(glyphs_face_size.text_width_fixed, GlyphsFaceSizeCfg, .face = FACE_CODE, .size = keys_size,
                              .text = row.keys,
                              .length = cellul.len(&(CatenaFinitaCfg){.src = row.keys, .cap = LABEL_MAX_LEN}));
-        const int needed = (int)arith_round_f32(label + (float)gap + right) + label_x + item_pad + (2 * pad);
+        const int needed = GLYPHS_ROUND(label + GLYPHS_FIXED(gap) + right) + label_x + item_pad + (2 * pad);
         pixel_width = (needed > pixel_width) ? needed : pixel_width;
     }
     const int edge = EMBED_CALL(window_frame_pixels.scale, FramePixelsCfg, .pixels = MENU_EDGE, .scale = scale);
@@ -569,12 +569,12 @@ void window_menubar_titles_draw(const WindowMenubarGlyphsFrameCfg *args)
                                             .title = title, .length = &length);
         const int baseline = EMBED_CALL(glyphs_face.baseline, GlyphsFaceCfg, .face = FACE_HEAD, .size = size,
                                         .top = title->rect.y, .pixel_height = title->rect.height);
-        (void)EMBED_CALL(glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_HEAD,
-                         .size = size,
-                         .x_f32 = (float)(title->rect.x + EMBED_CALL(window_frame_pixels.scale, FramePixelsCfg,
-                                                                     .pixels = TITLE_PAD, .scale = args->frame->scale)),
-                         .y = baseline, .text = text, .length = length,
-                         .color = lit ? args->palette->top_menu_bright : args->palette->top_menu_title, .clip = pane);
+        (void)EMBED_CALL(
+            glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_HEAD, .size = size,
+            .x_fixed = GLYPHS_FIXED(title->rect.x + EMBED_CALL(window_frame_pixels.scale, FramePixelsCfg,
+                                                               .pixels = TITLE_PAD, .scale = args->frame->scale)),
+            .y = baseline, .text = text, .length = length,
+            .color = lit ? args->palette->top_menu_bright : args->palette->top_menu_title, .clip = pane);
     }
 }
 
@@ -652,13 +652,13 @@ void window_menubar_menus_draw(const WindowMenubarGlyphsFrameCfg *args)
             const Color color = disabled ? args->palette->text_3 : args->palette->text;
             if (checked)
             {
-                (void)EMBED_CALL(glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_HEAD,
-                                 .size = size, .x_f32 = (float)(rect.x + check_x), .y = baseline,
-                                 .text = "\xe2\x9c\x93", .length = 3ULL, .color = args->palette->signal,
+                (void)EMBED_CALL(glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = raster,
+                                 .face = FACE_HEAD, .size = size, .x_fixed = GLYPHS_FIXED(rect.x + check_x),
+                                 .y = baseline, .text = "\xe2\x9c\x93", .length = 3ULL, .color = args->palette->signal,
                                  .clip = displayed);
             }
-            (void)EMBED_CALL(glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_HEAD,
-                             .size = size, .x_f32 = (float)(rect.x + label_x), .y = baseline, .text = row->label,
+            (void)EMBED_CALL(glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_HEAD,
+                             .size = size, .x_fixed = GLYPHS_FIXED(rect.x + label_x), .y = baseline, .text = row->label,
                              .length = cellul.len(&(CatenaFinitaCfg){.src = row->label, .cap = LABEL_MAX_LEN}),
                              .color = color, .clip = displayed);
             const unsigned long long keys_length =
@@ -677,12 +677,14 @@ void window_menubar_menus_draw(const WindowMenubarGlyphsFrameCfg *args)
             }
             else if ((row->list == 0u) && (keys_length != 0ULL))
             {
-                const float keys_width = EMBED_CALL(glyphs_face_size.text_width, GlyphsFaceSizeCfg, .face = FACE_CODE,
-                                                    .size = keys_size, .text = row->keys, .length = keys_length);
-                (void)EMBED_CALL(glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_CODE,
-                                 .size = keys_size, .x_f32 = (float)(rect.x + rect.width - item_pad) - keys_width,
-                                 .y = baseline, .text = row->keys, .length = keys_length,
-                                 .color = args->palette->text_3, .clip = displayed);
+                const GlyphsFixed keys_width =
+                    EMBED_CALL(glyphs_face_size.text_width_fixed, GlyphsFaceSizeCfg, .face = FACE_CODE,
+                               .size = keys_size, .text = row->keys, .length = keys_length);
+                (void)EMBED_CALL(glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = raster,
+                                 .face = FACE_CODE, .size = keys_size,
+                                 .x_fixed = GLYPHS_FIXED(rect.x + rect.width - item_pad) - keys_width, .y = baseline,
+                                 .text = row->keys, .length = keys_length, .color = args->palette->text_3,
+                                 .clip = displayed);
             }
         }
     }

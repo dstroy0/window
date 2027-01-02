@@ -54,9 +54,16 @@ static int painted(const Raster *raster, Rect rect, Color background_fill)
     return 0;
 }
 
-static float off(float one, float other)
+// whether two advances are the same number
+static int same_advance(GlyphAdvance one, GlyphAdvance other)
 {
-    return (one > other) ? one - other : other - one;
+    return (one.over * other.under) == (other.over * one.under);
+}
+
+// the advance as a place of the pen, to the GlyphsFixed at or below it
+static GlyphsFixed fixed_of(GlyphAdvance advance, embed_u64 times)
+{
+    return (GlyphsFixed)(((advance.over * times) << GLYPHS_SHIFT) / advance.under);
 }
 
 void setUp(void)
@@ -90,7 +97,7 @@ void test_glyphs_checks(void)
               "a face asked for is answered with one read");
     cli_check(EMBED_CALL(glyphs_face.face_had, GlyphsFaceCfg, .face = FACE_HEAD_BOLD) != FACE_HEAD_BOLD,
               "the interface's bold is not read until it is asked for");
-    float regular_width = 0.0f;
+    GlyphAdvance regular_width = {0u, 1u};
     (void)EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_HEAD,
                      .character = (unsigned int)'o', .size = 88u, .advance = &regular_width);
     const int bold_read = EMBED_CALL(window_glyphs.head_bold_read, GlyphsCfg);
@@ -104,10 +111,11 @@ void test_glyphs_checks(void)
         (sans_length > 4u) &&
         cellul.eq(&(CatenaFinitaCfg){.src = sans[0] + (sans_length - 4u), .other = ".ttc", .cap = 5u, .ci = 1});
     cli_check(!collected || bold_read, "the bold of a collection is read from the file of the regular face");
-    float bold_width = 0.0f;
+    GlyphAdvance bold_width = {0u, 1u};
     (void)EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_HEAD_BOLD,
                      .character = (unsigned int)'o', .size = 88u, .advance = &bold_width);
-    cli_check(!bold_read || (bold_width > regular_width), "the bold's characters are wider than the regular's");
+    cli_check(!bold_read || (fixed_of(bold_width, 1u) > fixed_of(regular_width, 1u)),
+              "the bold's characters are wider than the regular's");
     if (bold_read)
     {
         EMBED_CALL(window_glyphs.head_bold_free, GlyphsCfg);
@@ -120,56 +128,58 @@ void test_glyphs_checks(void)
     // character needs it.
     cli_check(!glyphs->symbol_looked && !glyphs->has[FACE_SYMBOL],
               "the symbol face is not looked for until a character needs it");
-    float mark_advance = 0.0f;
+    GlyphAdvance mark_advance = {0u, 1u};
     const RasterMask *const mark = EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_HEAD,
                                               .character = 0x2713u, .size = 13u, .advance = &mark_advance);
 #if defined(_WIN32)
     cli_check(glyphs->has[FACE_SYMBOL], "Windows' symbol face is read for the check mark");
 #endif
-    float symbol_advance = 0.0f;
+    GlyphAdvance symbol_advance = {0u, 1u};
     cli_check(!glyphs->has[FACE_SYMBOL] ||
                   ((mark != EMBED_NULL) && (mark->cover != EMBED_NULL) &&
                    (EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_SYMBOL,
                                .character = 0x2713u, .size = 13u, .advance = &symbol_advance) == mark)),
               "the check mark asked of the interface face is the symbol face's");
 
-    float advance = 0.0f;
+    GlyphAdvance advance = {0u, 1u};
     const RasterMask *const character = EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_CODE,
                                                    .character = 'M', .size = 13u, .advance = &advance);
     cli_check(character != EMBED_NULL, "the glyph of M at thirteen pixels is drawn");
     cli_check((character != EMBED_NULL) && (character->width > 4u) && (character->height > 6u),
               "the glyph has pixels of an M's size");
-    cli_check((advance > 5.0f) && (advance < 12.0f), "the glyph's advance is a code cell at thirteen pixels");
+    cli_check((fixed_of(advance, 1u) > GLYPHS_FIXED(5)) && (fixed_of(advance, 1u) < GLYPHS_FIXED(12)),
+              "the glyph's advance is a code cell at thirteen pixels");
     cli_check((character != EMBED_NULL) && (character->top > 0) && (character->top <= 13),
               "the glyph's top is above the baseline");
-    float again = 0.0f;
+    GlyphAdvance again = {0u, 1u};
     cli_check(EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_CODE, .character = 'M',
                          .size = 13u, .advance = &again) == character,
               "the same glyph asked again is the one retained");
-    cli_check(off(again, advance) < 1e-6f, "the glyph retained retains its advance");
+    cli_check(same_advance(again, advance), "the glyph retained retains its advance");
     cli_check(EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_CODE, .character = 'M',
                          .size = 26u, .advance = &again) != character,
               "the glyph at another size is drawn anew");
-    cli_check(off(again, 2.0f * advance) < 0.01f, "the advance at twice the size is twice");
+    cli_check(same_advance(again, (GlyphAdvance){2u * advance.over, advance.under}),
+              "the advance at twice the size is twice");
 
-    float space_advance = 0.0f;
+    GlyphAdvance space_advance = {0u, 1u};
     const RasterMask *const space = EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_CODE,
                                                .character = ' ', .size = 13u, .advance = &space_advance);
     cli_check((space != EMBED_NULL) && (space->width == 0u) && (space->cover == EMBED_NULL), "a space has no pixels");
-    cli_check(off(space_advance, advance) < 1e-6f, "a space advances a cell as a character does");
+    cli_check(same_advance(space_advance, advance), "a space advances a cell as a character does");
 
-    cli_check(off(EMBED_CALL(glyphs_face_character.cell, GlyphsFaceLetterCfg, .size = 13u), advance) < 1e-6f,
+    cli_check(EMBED_CALL(glyphs_face_character.cell_fixed, GlyphsFaceLetterCfg, .size = 13u) == fixed_of(advance, 1u),
               "the code face's cell is its glyphs' advance");
 
     // a glyph in a color is a cell of lanes, saved by its key, with no lanes where the glyph has no pixels
-    float cell_advance = 0.0f;
+    GlyphAdvance cell_advance = {0u, 1u};
     const GlyphCell *const cell =
         EMBED_CALL(glyphs_face_character.glyph_cell, GlyphsFaceLetterCfg, .face = FACE_CODE, .character = 'M',
                    .size = 13u, .color = FORMATS_RGB(0xffu, 0xffu, 0xffu), .advance = &cell_advance);
     cli_check((cell != EMBED_NULL) && (cell->width == character->width) && (cell->height == character->height) &&
                   (cell->left == character->left) && (cell->top == character->top) && (cell->red_blue != EMBED_NULL),
               "the cell of M in white is the glyph's box with lanes");
-    cli_check(off(cell_advance, advance) < 1e-6f, "the cell retains the glyph's advance");
+    cli_check(same_advance(cell_advance, advance), "the cell retains the glyph's advance");
     cli_check(EMBED_CALL(glyphs_face_character.glyph_cell, GlyphsFaceLetterCfg, .face = FACE_CODE, .character = 'M',
                          .size = 13u, .color = FORMATS_RGB(0xffu, 0xffu, 0xffu), .advance = &cell_advance) == cell,
               "the same cell asked again is the one retained");
@@ -193,9 +203,9 @@ void test_glyphs_checks(void)
     }
     cli_check((whole > 0u) && (bare > 0u), "a cell's lanes retain none of the ground where the glyph covers a pixel "
                                            "whole and all of it where it covers none");
-    cli_check(EMBED_CALL(glyphs_face.ascent, GlyphsFaceCfg, .face = FACE_CODE, .size = 13u) > 8.0f,
+    cli_check(EMBED_CALL(glyphs_face.ascent_fixed, GlyphsFaceCfg, .face = FACE_CODE, .size = 13u) > GLYPHS_FIXED(8),
               "the ascent at thirteen pixels is the majority of them");
-    cli_check(EMBED_CALL(glyphs_face.descent, GlyphsFaceCfg, .face = FACE_CODE, .size = 13u) > 1.0f,
+    cli_check(EMBED_CALL(glyphs_face.descent_fixed, GlyphsFaceCfg, .face = FACE_CODE, .size = 13u) > GLYPHS_FIXED(1),
               "the descent at thirteen pixels is below the baseline");
 
     Raster raster;
@@ -205,40 +215,71 @@ void test_glyphs_checks(void)
               "a raster for the text is made");
     EMBED_CALL(raster_rect_color.fill, RasterRectColorCfg, .raster = &raster, .rect = (Rect){0, 0, 64, 24},
                .color = black);
-    const float after =
-        EMBED_CALL(glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = &raster, .face = FACE_CODE, .size = 13u,
-                   .x_f32 = 2.0f, .y = 18, .text = "Hi", .length = 2ULL, .color = white, .clip = (Rect){0, 0, 64, 24});
-    cli_check(off(after, 2.0f + (2.0f * advance)) < 0.01f, "a text drawn ends two cells on");
-    cli_check(painted(&raster, (Rect){2, 5, (int)advance, 14}, black), "the first character paints its cell");
-    cli_check(painted(&raster, (Rect){2 + (int)advance, 5, (int)advance, 14}, black),
+    const GlyphsFixed after = EMBED_CALL(glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = &raster,
+                                         .face = FACE_CODE, .size = 13u, .x_fixed = GLYPHS_FIXED(2), .y = 18,
+                                         .text = "Hi", .length = 2ULL, .color = white, .clip = (Rect){0, 0, 64, 24});
+    cli_check(after == (GLYPHS_FIXED(2) + fixed_of(advance, 2u)), "a text drawn ends two cells on");
+    cli_check(painted(&raster, (Rect){2, 5, GLYPHS_WHOLE(fixed_of(advance, 1u)), 14}, black),
+              "the first character paints its cell");
+    cli_check(painted(&raster,
+                      (Rect){2 + GLYPHS_WHOLE(fixed_of(advance, 1u)), 5, GLYPHS_WHOLE(fixed_of(advance, 1u)), 14},
+                      black),
               "the second character paints its cell");
-    cli_check(!painted(&raster, (Rect){2 + (int)(2.0f * advance) + 1, 0, 40, 24}, black),
+    cli_check(!painted(&raster, (Rect){2 + GLYPHS_WHOLE(fixed_of(advance, 2u)) + 1, 0, 40, 24}, black),
               "nothing is painted past the text");
     cli_check(!painted(&raster, (Rect){0, 19, 64, 5}, black), "an H and an i paint nothing below the baseline");
-    cli_check(off(EMBED_CALL(glyphs_face_size.text_width, GlyphsFaceSizeCfg, .face = FACE_CODE, .size = 13u,
-                             .text = "Hi", .length = 2ULL),
-                  2.0f * advance) < 0.01f,
+    cli_check(EMBED_CALL(glyphs_face_size.text_width_fixed, GlyphsFaceSizeCfg, .face = FACE_CODE, .size = 13u,
+                         .text = "Hi", .length = 2ULL) == fixed_of(advance, 2u),
               "a text's width is its characters' advances");
     EMBED_CALL(raster_rect_color.fill, RasterRectColorCfg, .raster = &raster, .rect = (Rect){0, 0, 64, 24},
                .color = black);
-    EMBED_CALL(glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = &raster, .face = FACE_CODE, .size = 13u,
-               .x_f32 = 2.0f, .y = 18, .text = "Hi", .length = 2ULL, .color = white, .clip = (Rect){0, 0, 1, 1});
+    EMBED_CALL(glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = &raster, .face = FACE_CODE, .size = 13u,
+               .x_fixed = GLYPHS_FIXED(2), .y = 18, .text = "Hi", .length = 2ULL, .color = white,
+               .clip = (Rect){0, 0, 1, 1});
     cli_check(!painted(&raster, (Rect){1, 1, 63, 23}, black), "a text is drawn inside the clip alone");
     // a glyph's cell positioned with the pen on the baseline paints its box, and nothing outside its clip
     EMBED_CALL(raster_rect_color.fill, RasterRectColorCfg, .raster = &raster, .rect = (Rect){0, 0, 64, 24},
                .color = black);
     EMBED_CALL(glyphs_raster.glyph_cell_layout, GlyphsRasterCfg, .raster = &raster, .cell = cell, .x = 2, .y = 18,
                .clip = (Rect){0, 0, 64, 24});
-    cli_check(painted(&raster, (Rect){2, 2, (int)advance + 2, 17}, black), "a glyph's cell positioned paints its box");
+    cli_check(painted(&raster, (Rect){2, 2, GLYPHS_WHOLE(fixed_of(advance, 1u)) + 2, 17}, black),
+              "a glyph's cell positioned paints its box");
     EMBED_CALL(raster_rect_color.fill, RasterRectColorCfg, .raster = &raster, .rect = (Rect){0, 0, 64, 24},
                .color = black);
     EMBED_CALL(glyphs_raster.glyph_cell_layout, GlyphsRasterCfg, .raster = &raster, .cell = cell, .x = 2, .y = 18,
                .clip = (Rect){40, 0, 24, 24});
     cli_check(!painted(&raster, (Rect){0, 0, 64, 24}, black), "and nothing outside its clip");
-    EMBED_CALL(glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = &raster, .face = FACE_CODE, .size = 13u,
-               .x_f32 = 2.0f, .y = 18, .text = "\xc3\xa9", .length = 2ULL, .color = white,
+    EMBED_CALL(glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = &raster, .face = FACE_CODE, .size = 13u,
+               .x_fixed = GLYPHS_FIXED(2), .y = 18, .text = "\xc3\xa9", .length = 2ULL, .color = white,
                .clip = (Rect){0, 0, 64, 24});
-    cli_check(painted(&raster, (Rect){2, 2, (int)advance, 16}, black), "a character of two bytes draws one glyph");
+    cli_check(painted(&raster, (Rect){2, 2, GLYPHS_WHOLE(fixed_of(advance, 1u)), 16}, black),
+              "a character of two bytes draws one glyph");
+
+    // the width of a long text is the exact sum of its advances, and no rounding adds up along it
+    static char s_long[4096];
+    memor.set(&(MemoriaCfg){.dst = s_long, .val = 'i', .bytes = EMBED_SIZEOF(s_long)});
+    GlyphAdvance head_advance = {0u, 1u};
+    (void)EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_HEAD, .character = 'i', .size = 13u,
+                     .advance = &head_advance);
+    cli_check(EMBED_CALL(glyphs_face_size.text_width_fixed, GlyphsFaceSizeCfg, .face = FACE_HEAD, .size = 13u,
+                         .text = s_long,
+                         .length = EMBED_SIZEOF(s_long)) == fixed_of(head_advance, EMBED_SIZEOF(s_long)),
+              "a text of 4096 characters is as wide as the exact sum of its advances");
+    // A cell at an exact size and a cell at a whole size have keys apart, past the ASCII tables too
+    GlyphAdvance exact_advance = {0u, 1u};
+    const GlyphCell *const exact_cell = EMBED_CALL(
+        glyphs_face_character.glyph_cell, GlyphsFaceLetterCfg, .face = FACE_CODE, .character = 0xe9u, .size = 21u,
+        .color = white, .advance = &exact_advance, .pitch_64ths = (21u * 64u) + 32u, .phase = 1u);
+    GlyphAdvance whole_advance = {0u, 1u};
+    const GlyphCell *const whole_cell =
+        EMBED_CALL(glyphs_face_character.glyph_cell, GlyphsFaceLetterCfg, .face = FACE_CODE, .character = 0xe9u,
+                   .size = 21u, .color = white, .advance = &whole_advance);
+    cli_check((exact_cell != EMBED_NULL) && (whole_cell != EMBED_NULL) && (exact_cell != whole_cell) &&
+                  !same_advance(exact_advance, whole_advance) &&
+                  (EMBED_CALL(glyphs_face_character.glyph_cell, GlyphsFaceLetterCfg, .face = FACE_CODE,
+                              .character = 0xe9u, .size = 21u, .color = white, .advance = &exact_advance,
+                              .pitch_64ths = (21u * 64u) + 32u, .phase = 1u) == exact_cell),
+              "a cell at an exact size is kept apart from the cell at the whole size");
 
     const CompositorLimitsCfg limits = {256u, 256u, 16u, 4u, 4u, 256u, 2u, 1024u, 16u};
     cli_check(EMBED_CALL(compositor_compositor.init, CompositorInitCfg, .compositor = &s_atlas, .limits = limits,
@@ -257,7 +298,7 @@ void test_glyphs_checks(void)
                   (EMBED_CALL(glyphs_atlas.bake, GlyphsBakeCfg, .compositor = &s_atlas, .face = FACE_CODE,
                               .character = 'M', .size = 13u, .phase = 0u) == placed[0]),
               "an ASCII glyph is baked at its place in the range, one entry for each place, and found again");
-    float m_advance = 0.0f;
+    GlyphAdvance m_advance = {0u, 1u};
     const RasterMask *const m_mask = EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_CODE,
                                                 .character = 'M', .size = 13u, .advance = &m_advance);
     const CompositorGlyphEntry *const first = &s_atlas.entry[placed[0]];
@@ -272,7 +313,7 @@ void test_glyphs_checks(void)
                     m_mask->cover[(row * m_mask->width) + column];
         }
     }
-    cli_check(same && (first->advance == (embed_i32)((m_advance * 65536.0f) + 0.5f)),
+    cli_check(same && (first->advance == (embed_i32)((fixed_of(m_advance, 2u) + 1) / 2)),
               "at the first place the atlas holds the glyph's own mask byte for byte, and its advance in 16.16");
     const unsigned long long centers[4] = {atlas_center(&s_atlas, placed[0]), atlas_center(&s_atlas, placed[1]),
                                            atlas_center(&s_atlas, placed[2]), atlas_center(&s_atlas, placed[3])};
@@ -297,7 +338,7 @@ void test_glyphs_checks(void)
         for (unsigned int letter = 0u; letter < 52u; letter += 1u)
         {
             const unsigned int asked = (letter < 26u) ? ('A' + letter) : ('a' + (letter - 26u));
-            float drawn_advance = 0.0f;
+            GlyphAdvance drawn_advance = {0u, 1u};
             s_drawn[drawn] = EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_CODE,
                                         .character = asked, .size = size, .advance = &drawn_advance);
             drawn += 1u;
@@ -314,7 +355,7 @@ void test_glyphs_checks(void)
         for (unsigned int letter = 0u; letter < 52u; letter += 1u)
         {
             const unsigned int asked = (letter < 26u) ? ('A' + letter) : ('a' + (letter - 26u));
-            float drawn_advance = 0.0f;
+            GlyphAdvance drawn_advance = {0u, 1u};
             retained &= (s_drawn[drawn] != EMBED_NULL) &&
                         (EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_CODE,
                                     .character = asked, .size = size, .advance = &drawn_advance) == s_drawn[drawn]);
@@ -328,7 +369,7 @@ void test_glyphs_checks(void)
     {
         for (unsigned int letter = 0x100u; letter < 0x180u; letter += 1u)
         {
-            float celled_advance = 0.0f;
+            GlyphAdvance celled_advance = {0u, 1u};
             s_celled[celled] = EMBED_CALL(glyphs_face_character.glyph_cell, GlyphsFaceLetterCfg, .face = FACE_CODE,
                                           .character = letter, .size = 13u,
                                           .color = FORMATS_RGB(color * 12u, 0x40u, 0x80u), .advance = &celled_advance);
@@ -342,7 +383,7 @@ void test_glyphs_checks(void)
     {
         for (unsigned int letter = 0x100u; letter < 0x180u; letter += 1u)
         {
-            float celled_advance = 0.0f;
+            GlyphAdvance celled_advance = {0u, 1u};
             retained &= (s_celled[celled] != EMBED_NULL) &&
                         (EMBED_CALL(glyphs_face_character.glyph_cell, GlyphsFaceLetterCfg, .face = FACE_CODE,
                                     .character = letter, .size = 13u, .color = FORMATS_RGB(color * 12u, 0x40u, 0x80u),
@@ -356,13 +397,13 @@ void test_glyphs_checks(void)
         for (unsigned int letter = 0u; letter < 52u; letter += 1u)
         {
             const unsigned int asked = (letter < 26u) ? ('A' + letter) : ('a' + (letter - 26u));
-            float drawn_advance = 0.0f;
+            GlyphAdvance drawn_advance = {0u, 1u};
             (void)EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_CODE, .character = asked,
                              .size = size, .advance = &drawn_advance);
         }
     }
     cli_check((glyphs->cached * 4u) <= (GLYPH_CACHE_ENTRIES * 3u), "glyphs past three quarters empty the cache");
-    float late_advance = 0.0f;
+    GlyphAdvance late_advance = {0u, 1u};
     const RasterMask *const late = EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_CODE,
                                               .character = 'Q', .size = 20u, .advance = &late_advance);
     cli_check((late != EMBED_NULL) && (EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_CODE,
@@ -397,11 +438,11 @@ void test_glyphs_checks(void)
     cli_check(EMBED_CALL(glyphs_pen.put, GlyphsPenCfg, .programs = chain, .count = 2u, .pen = 100u) &&
                   (EMBED_CALL(glyphs_face.face_had, GlyphsFaceCfg, .face = FACE_PEN) == FACE_PEN),
               "the programs put are the chain of pen faces");
-    float pen_advance = 0.0f;
+    GlyphAdvance pen_advance = {0u, 1u};
     const RasterMask *const pen_mask = EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_CODE,
                                                   .character = 0x10fffdu, .size = 32u, .advance = &pen_advance);
     cli_check((pen_mask != EMBED_NULL) && (pen_mask->width == 16u) && (pen_mask->height == 32u) &&
-                  (pen_mask->top == 26) && (pen_mask->left == 0) && (off(pen_advance, 16.0f) < 1e-6f),
+                  (pen_mask->top == 26) && (pen_mask->left == 0) && same_advance(pen_advance, (GlyphAdvance){16u, 1u}),
               "a character that only the program holds is its cell: one column of 16 pixels, 32 high, its top at the "
               "baseline");
     // the bar of the corner lies along row 3, and its stem down column 13. Both programs hold the character, and the
@@ -413,11 +454,11 @@ void test_glyphs_checks(void)
     cli_check(EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_CODE, .character = 0x10fffdu,
                          .size = 32u, .advance = &pen_advance) == pen_mask,
               "the pen face's glyph asked again is the one retained");
-    float wide_advance = 0.0f;
+    GlyphAdvance wide_advance = {0u, 1u};
     const RasterMask *const wide_mask = EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_CODE,
                                                    .character = 0x10fffcu, .size = 32u, .advance = &wide_advance);
     cli_check((wide_mask != EMBED_NULL) && (wide_mask != pen_mask) && (wide_mask->width == 32u) &&
-                  (off(wide_advance, 32.0f) < 1e-6f) && (wide_mask->cover[(13u * 32u) + 16u] > 200u),
+                  same_advance(wide_advance, (GlyphAdvance){32u, 1u}) && (wide_mask->cover[(13u * 32u) + 16u] > 200u),
               "a character that only the second program holds comes from it, two columns wide");
     // 100 units of an em of 1000 at 32 pixels is 3.2 pixels, and the sheet rounds it to 3
     cli_check(EMBED_CALL(glyphs_pen.kern, GlyphsPenCfg, .face = FACE_CODE, .size = 32u, .left = 0x10fffcu,
@@ -426,23 +467,25 @@ void test_glyphs_checks(void)
     cli_check(EMBED_CALL(glyphs_pen.kern, GlyphsPenCfg, .face = FACE_CODE, .size = 32u, .left = 0x10fffcu,
                          .right = 0x10fffdu) == 0,
               "a pair that two fonts draw takes no kern");
-    float code_advance = 0.0f;
+    GlyphAdvance code_advance = {0u, 1u};
     const RasterMask *const code_m = EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_CODE,
                                                 .character = 'M', .size = 32u, .advance = &code_advance);
     cli_check(EMBED_CALL(glyphs_face_character.glyph, GlyphsFaceLetterCfg, .face = FACE_PEN, .character = 'M',
                          .size = 32u, .advance = &pen_advance) == code_m,
               "the pen face asked for a character that its program does not hold draws the code face's");
-    cli_check((off(EMBED_CALL(glyphs_face.ascent, GlyphsFaceCfg, .face = FACE_PEN, .size = 32u), 26.0f) < 1e-6f) &&
-                  (off(EMBED_CALL(glyphs_face.descent, GlyphsFaceCfg, .face = FACE_PEN, .size = 32u), 6.0f) < 1e-6f),
-              "the pen face's ascent is its baseline, and its descent the rest of the cell");
+    cli_check(
+        (EMBED_CALL(glyphs_face.ascent_fixed, GlyphsFaceCfg, .face = FACE_PEN, .size = 32u) == GLYPHS_FIXED(26)) &&
+            (EMBED_CALL(glyphs_face.descent_fixed, GlyphsFaceCfg, .face = FACE_PEN, .size = 32u) == GLYPHS_FIXED(6)),
+        "the pen face's ascent is its baseline, and its descent the rest of the cell");
     cli_check(EMBED_CALL(block_raster.init, BlockRasterCfg, .raster = &raster, .width = 64u, .height = 40u),
               "a raster for the pen face's text is made");
     EMBED_CALL(raster_rect_color.fill, RasterRectColorCfg, .raster = &raster, .rect = (Rect){0, 0, 64, 40},
                .color = black);
-    const float pen_after = EMBED_CALL(
-        glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = &raster, .face = FACE_CODE, .size = 32u, .x_f32 = 2.0f,
-        .y = 30, .text = "\xf4\x8f\xbf\xbd", .length = 4ULL, .color = white, .clip = (Rect){0, 0, 64, 40});
-    cli_check((off(pen_after, 18.0f) < 1e-6f) && painted(&raster, (Rect){2, 4, 16, 32}, black) &&
+    const GlyphsFixed pen_after =
+        EMBED_CALL(glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = &raster, .face = FACE_CODE,
+                   .size = 32u, .x_fixed = GLYPHS_FIXED(2), .y = 30, .text = "\xf4\x8f\xbf\xbd", .length = 4ULL,
+                   .color = white, .clip = (Rect){0, 0, 64, 40});
+    cli_check((pen_after == GLYPHS_FIXED(18)) && painted(&raster, (Rect){2, 4, 16, 32}, black) &&
                   !painted(&raster, (Rect){18, 0, 46, 40}, black),
               "a text draws the pen face's cell in its column and ends a column on");
     const embed_u32 pen_baked = EMBED_CALL(glyphs_atlas.bake, GlyphsBakeCfg, .compositor = &s_atlas, .face = FACE_CODE,

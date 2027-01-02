@@ -7,10 +7,10 @@
 #ifndef GLYPHS_H
 #define GLYPHS_H
 #include "../graphics/compositor/compositor.h"
+#include "embed_dispatch_layout.h"
 #include "graphics/font/font.h"
 #include "graphics/font/font_program.h"
 #include "graphics/raster/raster.h"
-#include "embed_dispatch_layout.h"
 #include "verba_scribo/verba_linea.h"
 
 typedef struct GlyphsFaceSizeCfg GlyphsFaceSizeCfg;
@@ -55,13 +55,31 @@ typedef struct GlyphsPenCfg GlyphsPenCfg;
 #define GLYPH_CACHE_ENTRIES 4096u
 // the stem dark: how far the code pushes out the side of a stroke, in pixels. It is max at the small sizes and least at
 // the large sizes. The gamma lifts the coverage when the code positions a glyph for the blend
-#define DARKEN_MAX 0.2f
-#define DARKEN_MIN 0.06f
+// Both are in 16.16
+#define DARKEN_MAX 13107u
+#define DARKEN_MIN 3932u
 #define DARKEN_SMALL 12u
 #define DARKEN_LARGE 32u
 // the gamma of the text is 1.4, as a fraction
 #define TEXT_GAMMA_OVER 7u
 #define TEXT_GAMMA_UNDER 5u
+
+// A place or a width of text in pixels, with 16 bits below the pixel. A whole number of pixels is exact in it
+typedef embed_i64 GlyphsFixed;
+#define GLYPHS_SHIFT 16
+#define GLYPHS_ONE ((GlyphsFixed)1 << GLYPHS_SHIFT)
+#define GLYPHS_FIXED(pixels_) ((GlyphsFixed)(pixels_) * GLYPHS_ONE)
+// The whole pixel at or left of a place, and the whole pixel nearest to it. A half goes to the right
+#define GLYPHS_WHOLE(fixed_) ((int)((fixed_) >> GLYPHS_SHIFT))
+#define GLYPHS_ROUND(fixed_) GLYPHS_WHOLE((fixed_) + (GLYPHS_ONE / 2))
+
+// The advance of a glyph in pixels, exact: `over` divided by `under`. The font gives its advance in units of its em,
+// and the size multiplies it. A sum of advances with one `under` is exact too
+typedef struct
+{
+    embed_u64 over;
+    embed_u64 under;
+} GlyphAdvance;
 
 // A cache entry. It holds whether it is in use, and its key: the face, the glyph and the pixel size. It holds the
 // advance of the glyph in pixels. It holds the coverage mask in a cell of its own, EMBED_NULL where the glyph has no
@@ -72,7 +90,7 @@ typedef struct
     unsigned int face;
     unsigned int glyph;
     unsigned int size;
-    float advance;
+    GlyphAdvance advance;
     RasterMask mask_bits;
 } CachedGlyph;
 
@@ -95,7 +113,7 @@ typedef struct
     unsigned int character;
     unsigned int size;
     Color color;
-    float advance;
+    GlyphAdvance advance;
     unsigned int width;
     unsigned int height;
     int left;
@@ -121,7 +139,7 @@ typedef struct
     unsigned int size;
     Color color;
     const GlyphCell *cell[ASCII_COUNT];
-    float advance[ASCII_COUNT];
+    GlyphAdvance advance[ASCII_COUNT];
 } AsciiTable;
 
 // A place of the order of a cache. It holds the key of an entry or a cell, with the face first and 0 for a part that
@@ -251,26 +269,27 @@ const RasterMask *window_glyph(const GlyphsFaceLetterCfg *args);
 // of its box takes one blend, straight along
 const GlyphCell *window_glyph_cell(const GlyphsFaceLetterCfg *args);
 void window_glyph_cell_layout(const GlyphsRasterCfg *args);
-// a face's ascent above the baseline and its descent below it, in pixels at `size`. Then the code face's cell, the
-// advance of its glyphs at `size`
-float glyphs_ascent(const GlyphsFaceCfg *args);
-float glyphs_descent(const GlyphsFaceCfg *args);
+// A face's ascent above the baseline and its descent below it, in pixels at `size`. Then the code face's cell, the
+// advance of its glyphs at `size`. Each is the greatest GlyphsFixed that is not more than the exact number
+GlyphsFixed glyphs_ascent(const GlyphsFaceCfg *args);
+GlyphsFixed glyphs_descent(const GlyphsFaceCfg *args);
 // the baseline of text in `face` at `size` centered in a box `pixel_height` pixels high from `top`. It is the box's
 // height less the face's, halved, then the ascent down, rounded
 int glyphs_baseline(const GlyphsFaceCfg *args);
-float glyphs_cell(const GlyphsFaceLetterCfg *args);
+GlyphsFixed glyphs_cell(const GlyphsFaceLetterCfg *args);
 // `length` bytes of the UTF-8 `text` drawn in `face` at `size` from `x` on the baseline `y`. The ink is `color`, no
 // further than `clip`, and the call gives the x after it. Then the width the text takes. Each glyph draws
-// at its place to a quarter of a pixel, and the code faces at a whole pixel. Where `pitch` is more than 0, each glyph
-// draws at `pitch` pixels an em, and the code faces go to the quarters too. The pen moves by its exact advance
-float window_text_draw(const GlyphsFaceSizeCfg *args);
+// at its place to a quarter of a pixel, and the code faces at a whole pixel. Where `pitch_64ths` is more than 0, each
+// glyph draws at `pitch_64ths` 64ths of a pixel an em, and the code faces go to the quarters too. The pen moves by the
+// exact advance of each glyph, and no error adds up along a text of one face
+GlyphsFixed window_text_draw(const GlyphsFaceSizeCfg *args);
 // The glyph of `character` in `face` at `size` pixels an em, put into the atlas of the compositor at the place `phase`
 // across a pixel. The code moves its outline right by a quarter of a pixel for each place, and draws it as
 // `window_glyph` draws it. The atlas gets its coverage without the lift. The atlas keys it by the requested face and
 // the character, which keeps the printable ASCII in one range. The result is the entry, which the atlas finds where it
 // holds the glyph already. It is COMPOSITOR_NO_GLYPH where the code cannot draw the glyph or the atlas has no room
 embed_u32 glyph_bake(const GlyphsBakeCfg *args);
-float window_text_width(const GlyphsFaceSizeCfg *args);
+GlyphsFixed window_text_width(const GlyphsFaceSizeCfg *args);
 struct GlyphsFaceSizeCfg
 {
     unsigned int face;
@@ -279,23 +298,23 @@ struct GlyphsFaceSizeCfg
     Raster *raster;
     int y;
     Rect clip;
-    float x_f32;
+    GlyphsFixed x_fixed;
     const char *text;
     unsigned long long length;
-    float pitch;
+    unsigned int pitch_64ths;
 };
 
-// A glyph at an exact size. Where `pitch` is more than 0, the glyph draws at `pitch` pixels an em in place of `size`.
-// The caches key it by its size in 64ths of a pixel and its phase, apart from the whole sizes. A glyph of either kind
-// moves right by `phase` quarters of a pixel
+// A glyph at an exact size. Where `pitch_64ths` is more than 0, the glyph draws at `pitch_64ths` 64ths of a pixel an em
+// in place of `size`. The caches key it by its size in 64ths of a pixel and its phase, apart from the whole sizes. A
+// glyph of either kind moves right by `phase` quarters of a pixel
 struct GlyphsFaceLetterCfg
 {
     unsigned int face;
     unsigned int character;
     unsigned int size;
-    float *advance;
+    GlyphAdvance *advance;
     Color color;
-    float pitch;
+    unsigned int pitch_64ths;
     unsigned int phase;
 };
 
@@ -386,15 +405,15 @@ EMBED_TABLE_STORAGE GlyphsPenNs glyphs_pen EMBED_UNUSED = {
 typedef struct
 {
     unsigned int (*face_had)(const GlyphsFaceCfg *args);
-    float (*ascent)(const GlyphsFaceCfg *args);
-    float (*descent)(const GlyphsFaceCfg *args);
+    GlyphsFixed (*ascent_fixed)(const GlyphsFaceCfg *args);
+    GlyphsFixed (*descent_fixed)(const GlyphsFaceCfg *args);
     int (*baseline)(const GlyphsFaceCfg *args);
 } GlyphsFaceNs;
-EMBED_TABLE_LAYOUT(GlyphsFaceNs, face_had, ascent, descent, baseline);
+EMBED_TABLE_LAYOUT(GlyphsFaceNs, face_had, ascent_fixed, descent_fixed, baseline);
 EMBED_TABLE_STORAGE GlyphsFaceNs glyphs_face EMBED_UNUSED = {
     .face_had = window_face_had,
-    .ascent = glyphs_ascent,
-    .descent = glyphs_descent,
+    .ascent_fixed = glyphs_ascent,
+    .descent_fixed = glyphs_descent,
     .baseline = glyphs_baseline,
 };
 
@@ -402,13 +421,13 @@ typedef struct
 {
     const RasterMask *(*glyph)(const GlyphsFaceLetterCfg *args);
     const GlyphCell *(*glyph_cell)(const GlyphsFaceLetterCfg *args);
-    float (*cell)(const GlyphsFaceLetterCfg *args);
+    GlyphsFixed (*cell_fixed)(const GlyphsFaceLetterCfg *args);
 } GlyphsFaceLetterNs;
-EMBED_TABLE_LAYOUT(GlyphsFaceLetterNs, glyph, glyph_cell, cell);
+EMBED_TABLE_LAYOUT(GlyphsFaceLetterNs, glyph, glyph_cell, cell_fixed);
 EMBED_TABLE_STORAGE GlyphsFaceLetterNs glyphs_face_character EMBED_UNUSED = {
     .glyph = window_glyph,
     .glyph_cell = window_glyph_cell,
-    .cell = glyphs_cell,
+    .cell_fixed = glyphs_cell,
 };
 
 typedef struct
@@ -422,13 +441,13 @@ EMBED_TABLE_STORAGE GlyphsRasterNs glyphs_raster EMBED_UNUSED = {
 
 typedef struct
 {
-    float (*text_draw)(const GlyphsFaceSizeCfg *args);
-    float (*text_width)(const GlyphsFaceSizeCfg *args);
+    GlyphsFixed (*text_draw_fixed)(const GlyphsFaceSizeCfg *args);
+    GlyphsFixed (*text_width_fixed)(const GlyphsFaceSizeCfg *args);
 } GlyphsFaceSizeNs;
-EMBED_TABLE_LAYOUT(GlyphsFaceSizeNs, text_draw, text_width);
+EMBED_TABLE_LAYOUT(GlyphsFaceSizeNs, text_draw_fixed, text_width_fixed);
 EMBED_TABLE_STORAGE GlyphsFaceSizeNs glyphs_face_size EMBED_UNUSED = {
-    .text_draw = window_text_draw,
-    .text_width = window_text_width,
+    .text_draw_fixed = window_text_draw,
+    .text_width_fixed = window_text_width,
 };
 
 typedef struct

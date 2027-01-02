@@ -29,9 +29,9 @@ static void host_text(const WindowStatusbarCfg *args)
 }
 
 // the crumbs of the program, forty pixels wide
-static float crumbs_drawn(const WindowStatusCrumbsCfg *args)
+static GlyphsFixed crumbs_drawn(const WindowStatusCrumbsCfg *args)
 {
-    return args->x_f32 + 40.0f;
+    return args->x_fixed + GLYPHS_FIXED(40);
 }
 
 static const WindowStatusItem s_items[WINDOW_STATUS_ITEMS] = {

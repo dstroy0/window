@@ -5,8 +5,9 @@
 // (file_rows.c)
 #ifndef WINDOW_FILE_ROWS_H
 #define WINDOW_FILE_ROWS_H
-#include "graphics/raster/raster.h"
 #include "embed_dispatch_layout.h"
+#include "graphics/raster/raster.h"
+#include "glyphs.h"
 #include "palette.h"
 #include "tree_rows.h"
 
@@ -38,7 +39,7 @@ void window_file_rows_marks_from(unsigned int (*marks)(const FileMarkCfg *args))
 // A file in the row `rect` from `x`. Its mark goes in the middle of the icon's box, and its name after the gap in
 // `color`. Where `folder_length` is not 0, the folder of the file goes after the name in the quieter color. `clip` cuts
 // each of them. The call answers with the x after the last text
-float window_file_rows_file(const FileRowsCfg *args);
+GlyphsFixed window_file_rows_file(const FileRowsCfg *args);
 // The whole row of a folder or a file at the depth `depth`, from its lines to its name
 void window_file_rows_row(const FileRowsCfg *args);
 
@@ -73,7 +74,7 @@ struct FileRowsCfg
 typedef struct
 {
     unsigned int (*mark)(const FileMarkCfg *args);
-    float (*file)(const FileRowsCfg *args);
+    GlyphsFixed (*file)(const FileRowsCfg *args);
     void (*row)(const FileRowsCfg *args);
 } FileRowsNs;
 EMBED_TABLE_LAYOUT(FileRowsNs, mark, file, row);

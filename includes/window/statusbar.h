@@ -110,7 +110,7 @@ typedef struct
     unsigned int items_count;
     void (*item_text)(const WindowStatusbarCfg *args);
     // the call that draws the crumbs of the program at the left of the bar, EMBED_NULL for none
-    float (*crumbs)(const WindowStatusCrumbsCfg *args);
+    GlyphsFixed (*crumbs)(const WindowStatusCrumbsCfg *args);
     int notice_alone;
 } WindowStatus;
 
@@ -164,14 +164,14 @@ struct WindowStatusbarCfg
     unsigned int item;
 };
 
-// The room of the crumbs: they start at `x_f32` on `baseline` at the size `size`, and `clip` cuts them. The raster is
+// The room of the crumbs: they start at `x_fixed` on `baseline` at the size `size`, and `clip` cuts them. The raster is
 // EMBED_NULL where the call only lays them out. The call answers with the x after the last crumb
 struct WindowStatusCrumbsCfg
 {
     Raster *raster;
     const Palette *palette;
     unsigned int size;
-    float x_f32;
+    GlyphsFixed x_fixed;
     int baseline;
     Rect clip;
     int scale;

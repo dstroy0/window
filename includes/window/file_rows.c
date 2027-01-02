@@ -4,9 +4,8 @@
 // with no mark shows its first two characters in the quieter color
 #include "file_rows.h"
 #include "base/system_calls/command_line_base.h"
-#include "text/text.h"
-#include "glyphs.h"
 #include "icons.h"
+#include "text/text.h"
 
 // A mark. It holds the type or the name that it is for, and its text. Then it holds the number of its mark color of the
 // palette, 0 for the quieter color
@@ -240,26 +239,26 @@ typedef struct
     const FileRowsCfg *row;
     unsigned int face;
     unsigned int size;
-    float x;
+    GlyphsFixed x;
     const char *text;
     unsigned long long length;
     Color color;
 } FileRowText;
 
-EMBED_INLINE float file_row_text_draw(const FileRowText *args)
+EMBED_INLINE GlyphsFixed file_row_text_draw(const FileRowText *args)
 {
     const FileRowsCfg *const row = args->row;
     // a size in pixels is not negative
     const unsigned int size = (unsigned int)file_row_scaled(row, (int)args->size);
-    return EMBED_CALL(glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = row->raster, .face = args->face,
-                      .size = size, .x_f32 = args->x,
+    return EMBED_CALL(glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = row->raster, .face = args->face,
+                      .size = size, .x_fixed = args->x,
                       .y = EMBED_CALL(glyphs_face.baseline, GlyphsFaceCfg, .face = args->face, .size = size,
                                       .top = row->rect.y, .pixel_height = row->rect.height),
                       .text = args->text, .length = args->length, .color = FRAME_FADED(args->color, row->share),
                       .clip = row->clip);
 }
 
-float window_file_rows_file(const FileRowsCfg *args)
+GlyphsFixed window_file_rows_file(const FileRowsCfg *args)
 {
     char text[FILE_MARK_MAX];
     Color own = 0u;
@@ -271,21 +270,22 @@ float window_file_rows_file(const FileRowsCfg *args)
     const int icon = file_row_scaled(args, FILE_ROW_ICON);
     // a size in pixels is not negative
     const unsigned int mark_size = (unsigned int)file_row_scaled(args, (int)FILE_ROW_MARK_SIZE);
-    const float mark_width = EMBED_CALL(glyphs_face_size.text_width, GlyphsFaceSizeCfg, .face = FACE_CODE_BOLD,
-                                        .size = mark_size, .text = text, .length = mark_length);
+    const GlyphsFixed mark_width =
+        EMBED_CALL(glyphs_face_size.text_width_fixed, GlyphsFaceSizeCfg, .face = FACE_CODE_BOLD, .size = mark_size,
+                   .text = text, .length = mark_length);
     (void)EMBED_CALL(file_row_text_draw, FileRowText, .row = args, .face = FACE_CODE_BOLD, .size = FILE_ROW_MARK_SIZE,
-                     .x = (float)args->x + (((float)icon - mark_width) / 2.0f), .text = text, .length = mark_length,
-                     .color = (mark == FILE_MARK_OWN) ? own : listed);
-    const float after =
+                     .x = GLYPHS_FIXED(args->x) + ((GLYPHS_FIXED(icon) - mark_width) / 2), .text = text,
+                     .length = mark_length, .color = (mark == FILE_MARK_OWN) ? own : listed);
+    const GlyphsFixed after =
         EMBED_CALL(file_row_text_draw, FileRowText, .row = args, .face = FACE_HEAD, .size = TREE_ROW_TEXT,
-                   .x = (float)(args->x + icon + file_row_scaled(args, FILE_ROW_ICON_GAP)), .text = args->name,
+                   .x = GLYPHS_FIXED(args->x + icon + file_row_scaled(args, FILE_ROW_ICON_GAP)), .text = args->name,
                    .length = args->length, .color = args->color);
     if (args->folder_length == 0ULL)
     {
         return after;
     }
     return EMBED_CALL(file_row_text_draw, FileRowText, .row = args, .face = FACE_HEAD, .size = FILE_ROW_WHERE_SIZE,
-                      .x = after + (float)file_row_scaled(args, FILE_ROW_WHERE_GAP), .text = args->folder,
+                      .x = after + GLYPHS_FIXED(file_row_scaled(args, FILE_ROW_WHERE_GAP)), .text = args->folder,
                       .length = args->folder_length, .color = quiet);
 }
 
@@ -326,6 +326,6 @@ void window_file_rows_row(const FileRowsCfg *args)
     file_row_folder_draw(&row);
     (void)EMBED_CALL(
         file_row_text_draw, FileRowText, .row = args, .face = FACE_HEAD, .size = TREE_ROW_TEXT,
-        .x = (float)(row.x + file_row_scaled(args, FILE_ROW_ICON) + file_row_scaled(args, FILE_ROW_ICON_GAP)),
+        .x = GLYPHS_FIXED(row.x + file_row_scaled(args, FILE_ROW_ICON) + file_row_scaled(args, FILE_ROW_ICON_GAP)),
         .text = args->name, .length = args->length, .color = args->color);
 }

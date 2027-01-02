@@ -88,7 +88,7 @@ static void run_test(UnityTestFunction func, const char* name, UNITY_LINE_TYPE l
   }
 #endif
   UnityBegin("utils/test/includes/window/test_glyphs/test_glyphs.c");
-  run_test(test_glyphs_checks, "test_glyphs_checks", 70);
+  run_test(test_glyphs_checks, "test_glyphs_checks", 77);
 
   return UNITY_END();
 }

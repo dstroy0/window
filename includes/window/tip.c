@@ -100,14 +100,14 @@ void tip_draw(const TipRasterCfg *args)
     const unsigned long long label_length = cellul.len(&(CatenaFinitaCfg){.src = tip->label, .cap = TIP_LABEL_MAX});
     const unsigned long long keys_length =
         (tip->keys != EMBED_NULL) ? cellul.len(&(CatenaFinitaCfg){.src = tip->keys, .cap = TIP_LABEL_MAX}) : 0ULL;
-    const float label_width = EMBED_CALL(glyphs_face_size.text_width, GlyphsFaceSizeCfg, .face = FACE_HEAD,
-                                         .size = size, .text = tip->label, .length = label_length);
-    const float keys_width = (keys_length != 0ULL)
-                                 ? EMBED_CALL(glyphs_face_size.text_width, GlyphsFaceSizeCfg, .face = FACE_HEAD,
-                                              .size = size, .text = tip->keys, .length = keys_length)
-                                 : 0.0f;
+    const GlyphsFixed label_width = EMBED_CALL(glyphs_face_size.text_width_fixed, GlyphsFaceSizeCfg, .face = FACE_HEAD,
+                                               .size = size, .text = tip->label, .length = label_length);
+    const GlyphsFixed keys_width =
+        (keys_length != 0ULL) ? EMBED_CALL(glyphs_face_size.text_width_fixed, GlyphsFaceSizeCfg, .face = FACE_HEAD,
+                                           .size = size, .text = tip->keys, .length = keys_length)
+                              : 0;
     // the widths are pixels, a few hundred at max. The sum thus rounds up into an int
-    const int text_width = (int)(label_width + ((keys_length != 0ULL) ? ((float)gap + keys_width) : 0.0f) + 0.5f);
+    const int text_width = GLYPHS_ROUND(label_width + ((keys_length != 0ULL) ? (GLYPHS_FIXED(gap) + keys_width) : 0));
     const int line = EMBED_CALL(window_frame_pixels.scale, FramePixelsCfg, .pixels = PANEL_TEXT_LINE, .scale = scale);
     const int pixel_width = text_width + (2 * pad_x);
     const int pixel_height = line + (2 * pad_y);
@@ -142,14 +142,14 @@ void tip_draw(const TipRasterCfg *args)
     const int baseline = EMBED_CALL(glyphs_face.baseline, GlyphsFaceCfg, .face = FACE_HEAD, .size = size,
                                     .top = tip->rect.y + pad_y, .pixel_height = line);
     const Rect clip = EMBED_CALL(raster_one.rect_intersect, RasterOneCfg, .one = tip->rect, .other = args->bounds);
-    const float after =
-        EMBED_CALL(glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = args->raster, .face = FACE_HEAD,
-                   .size = size, .x_f32 = (float)(tip->rect.x + pad_x), .y = baseline, .text = tip->label,
+    const GlyphsFixed after =
+        EMBED_CALL(glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = args->raster, .face = FACE_HEAD,
+                   .size = size, .x_fixed = GLYPHS_FIXED(tip->rect.x + pad_x), .y = baseline, .text = tip->label,
                    .length = label_length, .color = args->palette->text, .clip = clip);
     if (keys_length != 0ULL)
     {
-        (void)EMBED_CALL(glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = args->raster, .face = FACE_HEAD,
-                         .size = size, .x_f32 = after + (float)gap, .y = baseline, .text = tip->keys,
+        (void)EMBED_CALL(glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = args->raster, .face = FACE_HEAD,
+                         .size = size, .x_fixed = after + GLYPHS_FIXED(gap), .y = baseline, .text = tip->keys,
                          .length = keys_length, .color = args->palette->text_2, .clip = clip);
     }
 }

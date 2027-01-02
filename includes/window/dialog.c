@@ -69,9 +69,9 @@ EMBED_INLINE unsigned int dialog_size(const DialogCtx *args)
 EMBED_INLINE int dialog_text_width(const DialogCtx *args)
 {
     // a text's width in pixels is far inside what an int holds
-    return (int)EMBED_CALL(glyphs_face_size.text_width, GlyphsFaceSizeCfg, .face = FACE_HEAD,
-                           .size = EMBED_CALL(dialog_size, DialogCtx, .scale = args->scale), .text = args->text,
-                           .length = args->length);
+    return GLYPHS_WHOLE(EMBED_CALL(glyphs_face_size.text_width_fixed, GlyphsFaceSizeCfg, .face = FACE_HEAD,
+                                   .size = EMBED_CALL(dialog_size, DialogCtx, .scale = args->scale), .text = args->text,
+                                   .length = args->length));
 }
 
 // the count of lines in the body: 0 for an empty body, else one more than its line ends
@@ -415,8 +415,8 @@ void dialog_release(const DialogPointCfg *args)
 EMBED_INLINE void dialog_text_draw(const DialogCtx *args)
 {
     const unsigned int size = EMBED_CALL(dialog_size, DialogCtx, .scale = args->scale);
-    (void)EMBED_CALL(glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = args->raster, .face = FACE_HEAD,
-                     .size = size, .x_f32 = (float)args->rect.x,
+    (void)EMBED_CALL(glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = args->raster, .face = FACE_HEAD,
+                     .size = size, .x_fixed = GLYPHS_FIXED(args->rect.x),
                      .y = EMBED_CALL(glyphs_face.baseline, GlyphsFaceCfg, .face = FACE_HEAD, .size = size,
                                      .top = args->rect.y, .pixel_height = args->rect.height),
                      .text = args->text, .length = args->length, .color = args->color,

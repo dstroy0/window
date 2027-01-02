@@ -10,9 +10,9 @@
 #include "lights.h"
 #include "tab_sizes.h"
 
+#include "ascii_persona_bitorum/ascii_persona_bitorum.h"
 #include "base/system_calls/command_line_base.h"
 #include "text/messages/messages.h"
-#include "ascii_persona_bitorum/ascii_persona_bitorum.h"
 
 // the zoom's steps in percent, and the sections' names
 static const unsigned int s_zoom_percent[WINDOW_PREFERENCE_ZOOM_STEPS] = {50u,  67u,  75u,  80u,  90u,  100u, 110u,
@@ -250,13 +250,14 @@ EMBED_INLINE int preferences_tab_width(const PreferencesCtx *args)
                                .pixels = WINDOW_TAB_PAD_LEFT + WINDOW_TAB_PAD_RIGHT, .scale = scale) +
                     EMBED_CALL(window_frame_pixels.scale, FramePixelsCfg, .pixels = WINDOW_TAB_SPACE, .scale = scale);
     // a text's width in pixels is far inside what an int represents
-    return pad + (int)EMBED_CALL(glyphs_face_size.text_width, GlyphsFaceSizeCfg, .face = FACE_CODE,
-                                 // a size in pixels is not negative
-                                 .size = (unsigned int)EMBED_CALL(window_frame_pixels.scale, FramePixelsCfg,
-                                                                  .pixels = (int)WINDOW_TAB_SIZE, .scale = scale),
-                                 .text = command_line_message(s_sections[args->section]),
-                                 .length = EMBED_CALL(preferences_length, PreferencesCtx,
-                                                      .text = command_line_message(s_sections[args->section])));
+    return pad +
+           GLYPHS_WHOLE(EMBED_CALL(glyphs_face_size.text_width_fixed, GlyphsFaceSizeCfg, .face = FACE_CODE,
+                                   // a size in pixels is not negative
+                                   .size = (unsigned int)EMBED_CALL(window_frame_pixels.scale, FramePixelsCfg,
+                                                                    .pixels = (int)WINDOW_TAB_SIZE, .scale = scale),
+                                   .text = command_line_message(s_sections[args->section]),
+                                   .length = EMBED_CALL(preferences_length, PreferencesCtx,
+                                                        .text = command_line_message(s_sections[args->section]))));
 }
 
 void window_preferences_want(const WindowPreferencesScaleCfg *args)
@@ -1372,7 +1373,7 @@ EMBED_INLINE void preferences_box_draw(const PreferencesCtx *args)
 
 // The text `text` drawn in the face `face` at the left of `rect`, its middle row on the rectangle's, in `color`, inside
 // `clip`. It returns where the text ends
-EMBED_INLINE float preferences_text_draw(const PreferencesCtx *args)
+EMBED_INLINE GlyphsFixed preferences_text_draw(const PreferencesCtx *args)
 {
     const WindowPreferences *const preferences = args->preferences;
     const unsigned int size =
@@ -1381,8 +1382,8 @@ EMBED_INLINE float preferences_text_draw(const PreferencesCtx *args)
             ? (unsigned int)EMBED_CALL(window_frame_pixels.scale, FramePixelsCfg,
                                        .pixels = (int)WINDOW_PREFERENCES_CODE, .scale = preferences->scale)
             : preferences->pixels.text;
-    return EMBED_CALL(glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = args->raster, .face = args->face,
-                      .size = size, .x_f32 = (float)args->rect.x,
+    return EMBED_CALL(glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = args->raster, .face = args->face,
+                      .size = size, .x_fixed = GLYPHS_FIXED(args->rect.x),
                       .y = EMBED_CALL(glyphs_face.baseline, GlyphsFaceCfg, .face = args->face, .size = size,
                                       .top = args->rect.y, .pixel_height = args->rect.height),
                       .text = args->text,
@@ -1402,9 +1403,9 @@ EMBED_INLINE int preferences_text_width(const PreferencesCtx *args)
                                        .pixels = (int)WINDOW_PREFERENCES_CODE, .scale = preferences->scale)
             : preferences->pixels.text;
     // a text's width in pixels is far inside what an int represents
-    return (int)EMBED_CALL(glyphs_face_size.text_width, GlyphsFaceSizeCfg, .face = args->face, .size = size,
-                           .text = args->text,
-                           .length = EMBED_CALL(preferences_length, PreferencesCtx, .text = args->text));
+    return GLYPHS_WHOLE(EMBED_CALL(glyphs_face_size.text_width_fixed, GlyphsFaceSizeCfg, .face = args->face,
+                                   .size = size, .text = args->text,
+                                   .length = EMBED_CALL(preferences_length, PreferencesCtx, .text = args->text)));
 }
 
 // A slider in the row `row`: its track, with the part up to the thumb in the signal and the rest in the line. Also the
@@ -1534,14 +1535,14 @@ EMBED_INLINE void preferences_field_draw(const PreferencesCtx *args)
                          .clip = inside_clip);
         return;
     }
-    const float end =
+    const GlyphsFixed end =
         EMBED_CALL(preferences_text_draw, PreferencesCtx, .preferences = preferences, .raster = args->raster,
                    .face = FACE_HEAD, .text = preferences->entered, .size = preferences->entered_length, .rect = inside,
                    .color = args->palette->text, .clip = inside_clip);
     // a place in pixels is far inside what an int represents
     EMBED_CALL(raster_rect_color.fill, RasterRectColorCfg, .raster = args->raster,
                .rect = EMBED_CALL(raster_one.rect_intersect, RasterOneCfg,
-                                  .one = (Rect){(int)end, control.y + preferences->pixels.inset, 1,
+                                  .one = (Rect){GLYPHS_WHOLE(end), control.y + preferences->pixels.inset, 1,
                                                 control.height - (2 * preferences->pixels.inset)},
                                   .other = inside_clip),
                .color = args->palette->caret);
@@ -1600,7 +1601,7 @@ EMBED_INLINE void preferences_line_draw(const PreferencesCtx *args)
     const int left = rect.x + preferences->pixels.label;
     const Rect value = {left, rect.y, rect.x + rect.width - left, rect.height};
     const Rect value_clip = EMBED_CALL(raster_one.rect_intersect, RasterOneCfg, .one = value, .other = args->clip);
-    const float end =
+    const GlyphsFixed end =
         EMBED_CALL(preferences_text_draw, PreferencesCtx, .preferences = preferences, .raster = args->raster,
                    .face = FACE_CODE, .text = row->value, .rect = value, .color = args->color, .clip = value_clip);
     if (row->note[0] == '\0')
@@ -1608,7 +1609,7 @@ EMBED_INLINE void preferences_line_draw(const PreferencesCtx *args)
         return;
     }
     // a place in pixels is far inside what an int represents
-    const int note_left = (int)end + preferences->pixels.button;
+    const int note_left = GLYPHS_WHOLE(end) + preferences->pixels.button;
     (void)EMBED_CALL(preferences_text_draw, PreferencesCtx, .preferences = preferences, .raster = args->raster,
                      .face = FACE_HEAD, .text = row->note,
                      .rect = (Rect){note_left, rect.y, rect.x + rect.width - note_left, rect.height},
@@ -1713,23 +1714,24 @@ EMBED_INLINE void preferences_cell_draw(const PreferencesCtx *args)
                                                                .pixels = WINDOW_PREFERENCES_NAME_WIDTH, .scale = scale),
                                                     cell.height},
                                       .other = clip);
-    (void)EMBED_CALL(glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_CODE, .size = size,
-                     .x_f32 = (float)left, .y = baseline, .text = name,
+    (void)EMBED_CALL(glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_CODE,
+                     .size = size, .x_fixed = GLYPHS_FIXED(left), .y = baseline, .text = name,
                      .length = EMBED_CALL(preferences_length, PreferencesCtx, .text = name),
                      .color = marked ? palette->text : palette->text_2, .clip = name_clip);
-    const float value_left = (float)(left + EMBED_CALL(window_frame_pixels.scale, FramePixelsCfg,
-                                                       .pixels = WINDOW_PREFERENCES_NAME_WIDTH + 5, .scale = scale));
-    const Rect value_clip = EMBED_CALL(
-        raster_one.rect_intersect, RasterOneCfg,
-        .one = (Rect){(int)value_left, cell.y, cell.x + cell.width - (int)value_left, cell.height}, .other = clip);
+    const int value_left = left + EMBED_CALL(window_frame_pixels.scale, FramePixelsCfg,
+                                             .pixels = WINDOW_PREFERENCES_NAME_WIDTH + 5, .scale = scale);
+    const Rect value_clip =
+        EMBED_CALL(raster_one.rect_intersect, RasterOneCfg,
+                   .one = (Rect){value_left, cell.y, cell.x + cell.width - value_left, cell.height}, .other = clip);
     if (marked && preferences->entering)
     {
-        const float end = EMBED_CALL(glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_CODE,
-                                     .size = size, .x_f32 = value_left, .y = baseline, .text = preferences->entered,
-                                     .length = preferences->entered_length, .color = palette->text, .clip = value_clip);
+        const GlyphsFixed end =
+            EMBED_CALL(glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_CODE,
+                       .size = size, .x_fixed = GLYPHS_FIXED(value_left), .y = baseline, .text = preferences->entered,
+                       .length = preferences->entered_length, .color = palette->text, .clip = value_clip);
         EMBED_CALL(raster_rect_color.fill, RasterRectColorCfg, .raster = raster,
                    .rect = EMBED_CALL(raster_one.rect_intersect, RasterOneCfg,
-                                      .one = (Rect){(int)end,
+                                      .one = (Rect){GLYPHS_WHOLE(end),
                                                     cell.y + (EMBED_CALL(window_frame_pixels.scale, FramePixelsCfg,
                                                                          .pixels = 4, .scale = scale)),
                                                     1,
@@ -1740,8 +1742,8 @@ EMBED_INLINE void preferences_cell_draw(const PreferencesCtx *args)
     }
     else
     {
-        (void)EMBED_CALL(glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_CODE,
-                         .size = size, .x_f32 = value_left, .y = baseline, .text = value,
+        (void)EMBED_CALL(glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_CODE,
+                         .size = size, .x_fixed = GLYPHS_FIXED(value_left), .y = baseline, .text = value,
                          .length = EMBED_CALL(preferences_length, PreferencesCtx, .text = value),
                          .color = marked ? palette->text_2 : palette->text_3, .clip = value_clip);
     }
@@ -1753,13 +1755,13 @@ EMBED_INLINE void preferences_cell_draw(const PreferencesCtx *args)
         char ratio[WINDOW_PREFERENCES_TEXT];
         EMBED_CALL(palette_size.contrast_text, PaletteSizeCfg, .tenths_value = tenths, .text = ratio,
                    .size = EMBED_SIZEOF(ratio));
-        const int mark_left = (int)value_left + EMBED_CALL(window_frame_pixels.scale, FramePixelsCfg,
-                                                           .pixels = WINDOW_PREFERENCES_VALUE_WIDTH, .scale = scale);
+        const int mark_left = value_left + EMBED_CALL(window_frame_pixels.scale, FramePixelsCfg,
+                                                      .pixels = WINDOW_PREFERENCES_VALUE_WIDTH, .scale = scale);
         const Rect mark_clip =
             EMBED_CALL(raster_one.rect_intersect, RasterOneCfg,
                        .one = (Rect){mark_left, cell.y, cell.x + cell.width - mark_left, cell.height}, .other = clip);
-        (void)EMBED_CALL(glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_CODE,
-                         .size = size, .x_f32 = (float)mark_left, .y = baseline, .text = ratio,
+        (void)EMBED_CALL(glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_CODE,
+                         .size = size, .x_fixed = GLYPHS_FIXED(mark_left), .y = baseline, .text = ratio,
                          .length = EMBED_CALL(preferences_length, PreferencesCtx, .text = ratio),
                          .color = palette->fail, .clip = mark_clip);
     }
@@ -1793,8 +1795,8 @@ EMBED_INLINE void preferences_list_row_draw(const PreferencesCtx *args)
     const Rect name_clip =
         EMBED_CALL(raster_one.rect_intersect, RasterOneCfg,
                    .one = (Rect){left, row.y, row.width - preferences->pixels.button, row.height}, .other = args->clip);
-    (void)EMBED_CALL(glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_HEAD, .size = size,
-                     .x_f32 = (float)left,
+    (void)EMBED_CALL(glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_HEAD,
+                     .size = size, .x_fixed = GLYPHS_FIXED(left),
                      .y = EMBED_CALL(glyphs_face.baseline, GlyphsFaceCfg, .face = FACE_HEAD, .size = size, .top = row.y,
                                      .pixel_height = row.height),
                      .text = args->text, .length = EMBED_CALL(preferences_length, PreferencesCtx, .text = args->text),
@@ -1850,8 +1852,8 @@ EMBED_INLINE void preferences_contrasts_draw(const PreferencesCtx *args)
             mmgr_line_put(&line, under);
             mmgr_line_put(&line, ", ");
             mmgr_line_put(&line, ratio);
-            if (EMBED_CALL(glyphs_face_size.text_width, GlyphsFaceSizeCfg, .face = FACE_HEAD, .size = size,
-                           .text = output, .length = line.at) > (float)row.width)
+            if (EMBED_CALL(glyphs_face_size.text_width_fixed, GlyphsFaceSizeCfg, .face = FACE_HEAD, .size = size,
+                           .text = output, .length = line.at) > GLYPHS_FIXED(row.width))
             {
                 line.at = before;
                 break;
@@ -1862,8 +1864,8 @@ EMBED_INLINE void preferences_contrasts_draw(const PreferencesCtx *args)
     {
         const unsigned long long length = line.at;
         (void)mmgr_line_finish(&line);
-        (void)EMBED_CALL(glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_HEAD,
-                         .size = size, .x_f32 = (float)row.x,
+        (void)EMBED_CALL(glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_HEAD,
+                         .size = size, .x_fixed = GLYPHS_FIXED(row.x),
                          .y = EMBED_CALL(glyphs_face.baseline, GlyphsFaceCfg, .face = FACE_HEAD, .size = size,
                                          .top = row.y, .pixel_height = row.height),
                          .text = output, .length = length, .color = palette->fail,
@@ -2027,8 +2029,8 @@ void window_preferences_draw(const WindowPreferencesPaletteValuesCfg *args)
                    .color = displayed ? palette->tab_line : palette->widget_line, .corners = top, .stroke = one);
         // the name centered in its tab, the same room each side
         (void)EMBED_CALL(
-            glyphs_face_size.text_draw, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_CODE, .size = size,
-            .x_f32 = (float)(tab.x + name_room),
+            glyphs_face_size.text_draw_fixed, GlyphsFaceSizeCfg, .raster = raster, .face = FACE_CODE, .size = size,
+            .x_fixed = GLYPHS_FIXED(tab.x + name_room),
             .y = EMBED_CALL(glyphs_face.baseline, GlyphsFaceCfg, .face = FACE_CODE, .size = size, .top = box.y,
                             .pixel_height = box.height),
             .text = command_line_message(s_sections[section]),
